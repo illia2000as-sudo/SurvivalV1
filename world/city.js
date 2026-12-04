@@ -1,10 +1,12 @@
-// Город многоквартирных домов (1.12.0).
-// Блоки ставятся на сетку улиц вокруг центра карты там, где нет других построек, поэтому мир из сохранений не меняется.
+// Город многоквартирных домов (1.12.0, планировка по сетке улиц - 2.4.0).
+// Улицы идут через каждые 52 м, дома стоят рядами по обе стороны улицы фасадом к ней, с одинаковыми отступами. Дальше от центра город редеет.
+// Блоки ставятся там, где нет других построек.
 // Каждый дом: 4-5 этажей, лестничная клетка (двухмаршевая лестница), по две квартиры на этаж с мебелью, окнами и запасами.
 // Все места и вид считаются из координат (h01), Math.random не нужен. Игрок на новой игре просыпается в квартире на втором этаже.
 export function buildCity(G) {
   const { bKit, colliders, blockers, floors, scene, h01, mulCol } = G;
-  const T = 0.3, FH = 3.0, HX = 13, HZ = 6, MAXB = 26;
+  const T = 0.3, FH = 3.0, HX = 13, HZ = 6, MAXB = 96;
+  const c0 = colliders.length, f0 = floors.length;     // всё, что добавит город, потом попадёт в сетку быстрого поиска
   const treeCols = new Set(G.trees.map(t => t.collider));
   const overlap = (a, b) => a.minX < b.maxX && a.maxX > b.minX && a.minZ < b.maxZ && a.maxZ > b.minZ;
   const blocked = rect => {
@@ -14,15 +16,25 @@ export function buildCity(G) {
     return false;
   };
 
-  // --- 1. Где ставить дома: сетка улиц, ближние к центру первыми ---
+  // --- 1. Планировка: улицы через каждые SP м, дома в ряд по обе стороны улицы ---
+  // Улица z = k * SP. Дом стоит на OFF от оси улицы, фасадом к ней: ряд сверху (ry 0, фасад к +Z) и ряд снизу (ry = 180°, фасад к -Z).
+  // По X дома идут с шагом COLP; пустые промежутки между домами: через один - переулок, остальные - скверы с деревьями.
+  const FLAT = G.flatHalf || 200, LIM = FLAT - 12, SP = 52, COLP = 46, OFF = 15;
   const slots = [];
-  for (let i = -4; i <= 3; i++) for (let j = -6; j <= 5; j++) {
-    const cx = (i < 0 ? -1 : 1) * (34 + 46 * (i < 0 ? -i - 1 : i)), cz = (j < 0 ? -1 : 1) * (28 + 32 * (j < 0 ? -j - 1 : j)), row = j < 0 ? -j - 1 : j;
-    if ((Math.abs(cz) > 135 && Math.abs(cx) < 48) || (Math.abs(cx) > 135 && Math.abs(cz) < 48)) continue;   // у концов дорог площадка эвакуации
-    if (Math.abs(cx) + HX > 196 || Math.abs(cz) + HZ > 194) continue;
-    slots.push({ cx, cz, ry: (row % 2 === 0) === (cz > 0) ? Math.PI : 0, d: Math.hypot(cx, cz) });  // фасадом к ближайшей улице между рядами
+  for (let k = -7; k <= 7; k++) {
+    const zs = k * SP;
+    for (const [dz, ry] of [[-OFF, 0], [OFF, Math.PI]]) {
+      const cz = zs + dz; if (Math.abs(cz) + HZ > LIM) continue;
+      for (let i = 0; i < 8; i++) for (const sx of [-1, 1]) {
+        const cx = sx * (COLP / 2 + COLP * i);
+        if (Math.abs(cx) + HX > LIM) continue;
+        if ((Math.abs(cz) > 135 && Math.abs(cx) < 48) || (Math.abs(cx) > 135 && Math.abs(cz) < 48)) continue;   // у концов дорог площадка эвакуации
+        slots.push({ cx, cz, ry, zs, d: Math.hypot(cx, cz) });
+      }
+    }
   }
-  slots.sort((a, b) => a.d - b.d);
+  slots.forEach(sl => { sl.score = sl.d * (0.55 + 1.0 * h01(Math.round(sl.cx), Math.round(sl.cz), 5)); });   // чем дальше от центра, тем реже
+  slots.sort((a, b) => a.score - b.score);
   const blocks = [];
   for (const sl of slots) {
     if (blocks.length >= MAXB) break;
@@ -31,6 +43,7 @@ export function buildCity(G) {
     blocks.push(sl);
   }
   if (!blocks.length) return { spawn: null, count: 0 };
+  blocks.sort((a, b) => a.d - b.d);   // первый дом - ближайший к центру (старт игры)
 
   // --- 2. Постройка одного дома ---
   const WALLC = [0xb8b2a2, 0xa8a8a0, 0xbdb08c, 0x9aa4a8, 0xb4a898, 0xa8b0a0];
@@ -220,19 +233,60 @@ export function buildCity(G) {
     for (let q = G.ammoBoxes.length - 1; q >= 0; q--) { const p = G.ammoBoxes[q].position; if (cl(p.x, p.z)) { scene.remove(G.ammoBoxes[q]); G.ammoBoxes.splice(q, 1); } }
     const H = house(bl, i); built.push(Object.assign({ bl }, H));
     const { sg } = H, w = (lx, lz) => H.lw(lx, lz);
-    // тротуар и асфальт перед домом
-    const apron = H.wr(-18, 18, HZ + 2, HZ + 11);
-    const free = !colliders.some(c => !treeCols.has(c) && overlap(apron, c) && c.minX < apron.maxX && !(c.top !== undefined && c.bottom !== undefined));
-    GD.box(HX * 2 + 3, 0.05, HZ * 2 + 3, 0x8a8a84, bl.cx, 0.025, bl.cz);                                       // тротуар вокруг
-    if (free) { const [ax, az] = w(0, HZ + 6.5); GD.box(36, 0.04, 9, 0x2c2e30, ax, 0.02 + i * 0.0004, az); for (let k = -3; k <= 3; k++) { const [lx2, lz2] = w(k * 5, HZ + 6.5); GD.box(1.6, 0.015, 0.14, 0xd8d4c4, lx2, 0.045 + i * 0.0004, lz2); } }
+    // отмостка вокруг дома и дорожка от подъезда к тротуару (сами улицы и тротуары рисуются ниже, сплошной сеткой)
+    GD.box(HX * 2 + 3, 0.05, HZ * 2 + 3, 0x8a8a84, bl.cx, 0.025, bl.cz);
+    { const [px, pz] = w(0, HZ + 2.3); GD.box(3.0, 0.06, 4.6, 0x7a7a72, px, 0.03, pz); }
     // фонари у входа, бак, машины на асфальте (если нет препятствий)
     const dress = (lx, lz, hx2, hz2) => !colliders.some(c => !treeCols.has(c) && overlap(H.wr(lx - hx2, lx + hx2, lz - hz2, lz + hz2), c) && c.bottom === undefined);
     [-1, 1].forEach(sd => { const [lx, lz] = w(sd * 15, HZ + 3); H.K.m.tube([lx, 0, lz], [lx, 5.5, lz], 0.07, 0x4a4f55, 5); H.K.g.box(0.5, 0.15, 0.3, 0xfff4dc, lx, 5.55, lz); H.K.m.box(0.9, 0.1, 0.5, 0x2f3438, lx, 5.45, lz); colliders.push({ minX: lx - 0.15, maxX: lx + 0.15, minZ: lz - 0.15, maxZ: lz + 0.15 }); });
     if (dress(-16, 2, 1, 1)) { const [lx, lz] = w(-16, 2); H.K.m.box(1.6, 1.1, 0.9, 0x2f5a2a, lx, 0.65, lz); H.K.m.box(1.7, 0.08, 1.0, 0x24401f, lx, 1.22, lz); colliders.push(H.wr(-16.8, -15.2, 1.5, 2.5)); }
-    for (let c = 0; c < 2; c++) { const lx = (c ? 1 : -1) * (6 + 3 * h01(i + c, 3, 5)), lz = HZ + 6.5 + (c ? 1.5 : -1); if (dress(lx, lz, 2.4, 2.4) && h01(i * 3 + c, 8, 8) > 0.35) { const [wx, wz] = w(lx, lz); G.carK(H.K, wx, wz, (c ? 0.2 : -0.15) + (sg < 0 ? Math.PI : 0) + Math.PI / 2 * (h01(i, c, 1) > 0.5 ? 1 : 0), carCols[(i + c * 3) % carCols.length]); } }
+    // машины стоят вдоль бордюра
+    for (let c = 0; c < 2; c++) { const lx = (c ? 1 : -1) * (5 + 6 * h01(i + c, 3, 5)), lz = HZ + 5.7; if (dress(lx, lz, 2.4, 1.4) && h01(i * 3 + c, 8, 8) > 0.5) { const [wx, wz] = w(lx, lz); G.carK(H.K, wx, wz, Math.PI / 2 + (h01(i, c, 2) - 0.5) * 0.12 + (h01(i, c, 1) > 0.5 ? Math.PI : 0), carCols[(i + c * 3) % carCols.length]); } }
     // номер дома над подъездом
     const [nx, nz] = w(0, HZ + 0.2); G.textPlane('ДОМ ' + (i + 1), 1.6, 0.5, '#23282c', '#e8dfc8', nx, 3.3, nz + (sg > 0 ? 0.05 : -0.05), sg > 0 ? 0 : Math.PI);
   });
+  // --- 3б. Улицы, тротуары, переулки и скверы: сплошной сеткой, а не пятнами у каждого дома ---
+  // Главные оси x = 0 и z = 0 рисует main.js (асфальт той же ширины 9 м), здесь к ним добавляются тротуары и разметка.
+  const ASPH = 0x2c2e30, WALK = 0x8a8a84, LINE = 0xd8d4c4, CH = 23;
+  const roadFree = (x0, x1, z0, z1) => !colliders.some(c => !treeCols.has(c) && c.bottom === undefined && overlap({ minX: x0, maxX: x1, minZ: z0, maxZ: z1 }, c));
+  const byStreet = new Map(); blocks.forEach(b => { if (!byStreet.has(b.zs)) byStreet.set(b.zs, []); byStreet.get(b.zs).push(b); });
+  byStreet.forEach((list, zs) => {      // улицы вдоль X
+    const x0 = Math.min(...list.map(b => b.cx)) - CH, x1 = Math.max(...list.map(b => b.cx)) + CH;
+    G.clearTrees((x0 + x1) / 2, zs, (x1 - x0) / 2 + 2, 7);
+    for (let x = x0; x < x1 - 0.01; x += CH) {
+      const xm = x + CH / 2;
+      if (zs !== 0 && roadFree(x, x + CH, zs - 1.2, zs + 1.2)) GD.box(CH + 0.02, 0.04, 9, ASPH, xm, 0.02, zs);
+      const ly = zs === 0 ? 0.08 : 0.05;
+      if (zs === 0 || roadFree(x, x + CH, zs - 1.2, zs + 1.2)) [-7.7, 0, 7.7].forEach(o => GD.box(2.4, 0.015, 0.14, LINE, xm + o, ly, zs));
+      [-1, 1].forEach(sd => GD.box(CH + 0.02, 0.05, 3, WALK, xm, 0.025, zs + sd * 6));
+    }
+  });
+  for (let j = 0; j <= 3; j++) for (const sg2 of (j === 0 ? [1] : [-1, 1])) {   // переулки вдоль Z: x = 0, ±92, ±184, ±276
+    const xl = sg2 * 2 * COLP * j, near = blocks.filter(b => Math.abs(b.cx - xl) < COLP / 2 + 1);
+    if (!near.length) continue;
+    const hw = j === 0 ? 4.5 : 3.5, z0 = Math.min(...near.map(b => b.cz)) - HZ - 1, z1 = Math.max(...near.map(b => b.cz)) + HZ + 1;
+    G.clearTrees(xl, (z0 + z1) / 2, 7, (z1 - z0) / 2 + 2);
+    for (let z = z0; z < z1 - 0.01; z += CH) {
+      const zm = z + CH / 2;
+      if (j > 0 && roadFree(xl - 1.2, xl + 1.2, z, z + CH)) GD.box(hw * 2, 0.04, CH + 0.02, ASPH, xl, 0.02, zm);
+      if (j === 0 || roadFree(xl - 1.2, xl + 1.2, z, z + CH)) [-7.7, 0, 7.7].forEach(o => GD.box(0.14, 0.015, 2.4, LINE, xl, j === 0 ? 0.08 : 0.05, zm + o));
+      [-1, 1].forEach(sd => GD.box(3, 0.05, CH + 0.02, WALK, xl + sd * (hw + 1.5), 0.025, zm));
+    }
+  }
+  // скверы в промежутках между домами, где нет переулка: по два дерева, ровно в ряд
+  const sq = new Set();
+  blocks.forEach((b, i) => [-1, 1].forEach(sd => {
+    const gx = b.cx + sd * COLP / 2, gi = Math.round(Math.abs(gx) / COLP);
+    if (gi % 2 === 0 || Math.abs(gx) + 10 > LIM) return;                          // нечётные промежутки: 46, 138, 230
+    const key = gx + ',' + b.cz; if (sq.has(key)) return; sq.add(key);
+    [-4.5, 4.5].forEach((dz, q) => {
+      const tx = gx, tz = b.cz + dz;
+      if (blocked({ minX: tx - 1.5, maxX: tx + 1.5, minZ: tz - 1.5, maxZ: tz + 1.5 })) return;
+      const sc = 0.9 + 0.3 * h01(i, q, 9);
+      GD.cyl(0.24 * sc, 2.2 * sc, 0x4a3220, tx, 0, tz, 6); GD.cone(2.0 * sc, 0.15, 3.4 * sc, 0x2f5a2a, tx, 1.7 * sc, tz, 7); GD.cone(1.5 * sc, 0.1, 2.8 * sc, 0x3a6a30, tx, 3.1 * sc, tz, 7);
+      colliders.push({ minX: tx - 0.3, maxX: tx + 0.3, minZ: tz - 0.3, maxZ: tz + 0.3 });
+    });
+  }));
   ground.finish();
   built.forEach(b => { b.meshes = b.K.finish(); });   // меши домов вместе с уличной обстановкой
 
@@ -245,8 +299,9 @@ export function buildCity(G) {
   built.forEach((b, i) => {
     const bl = b.bl; if (Math.hypot(bl.cx - sx0, bl.cz - sz0) < 24) return;
     const n = 1 + (h01(i, 21, 9) > 0.45 ? 1 : 0);
-    for (let q = 0; q < n && nz < 34; q++) { const [wx, wz] = b.lw((q ? 1 : -1) * (6 + 6 * h01(i + q, 4, 4)), HZ + 8 + 3 * h01(i, q, 5)); G.spawnZombie(wx, wz, h01(i, q, 6) > 0.85 ? 'runner' : undefined); nz++; }
-    if (h01(i, 77, 3) > 0.62) { const [wx, wz] = b.lw((h01(i, 1, 1) > 0.5 ? 1 : -1) * 8, 2.5); G.spawnZombie(wx, wz); nz++; }   // один бродит в квартире на первом этаже
+    for (let q = 0; q < n && nz < 60; q++) { const [wx, wz] = b.lw((q ? 1 : -1) * (6 + 6 * h01(i + q, 4, 4)), HZ + 8 + 3 * h01(i, q, 5)); G.spawnZombie(wx, wz, h01(i, q, 6) > 0.85 ? 'runner' : undefined); nz++; }
+    if (nz < 60 && h01(i, 77, 3) > 0.62) { const [wx, wz] = b.lw((h01(i, 1, 1) > 0.5 ? 1 : -1) * 8, 2.5); G.spawnZombie(wx, wz); nz++; }   // один бродит в квартире на первом этаже
   });
+  if (G.indexCity) G.indexCity(c0, f0);   // столкновения и полы города - в сетку: поиск только по соседним клеткам
   return { spawn, count: built.length, zombies: nz, cells: built.map(b => ({ x: b.bl.cx, z: b.bl.cz, meshes: b.meshes })) };  // cells: для скрытия далёких домов
 }

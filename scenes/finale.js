@@ -109,7 +109,7 @@ export function createFinale(G, ui, audio, cut, people) {
     for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
       const x = (i + 0.5) / N * MAP_HALF * 2 - MAP_HALF, z = (j + 0.5) / N * MAP_HALF * 2 - MAP_HALF, h = G.terrainY(x, z), k = (j * N + i) * 4;
       let r, gg, b; if (h < G.WATER_Y + 0.05) { const dp = clamp((G.WATER_Y - h) / 4, 0, 1); r = 40 - 20 * dp; gg = 90 - 30 * dp; b = 130 - 20 * dp; }
-      else if (Math.max(Math.abs(x), Math.abs(z)) <= 200) { r = 52; gg = 64; b = 38; } else { const t = clamp(h / 50, 0, 1); r = 44 + 70 * t; gg = 62 + 50 * t; b = 36 + 40 * t; }
+      else if (Math.max(Math.abs(x), Math.abs(z)) <= G.flatHalf) { r = 52; gg = 64; b = 38; } else { const t = clamp(h / 50, 0, 1); r = 44 + 70 * t; gg = 62 + 50 * t; b = 36 + 40 * t; }
       img.data[k] = r; img.data[k + 1] = gg; img.data[k + 2] = b; img.data[k + 3] = 255;
     }
     g.putImageData(img, 0, 0); return c;
@@ -119,7 +119,7 @@ export function createFinale(G, ui, audio, cut, people) {
     g.clearRect(0, 0, size, size); g.imageSmoothingEnabled = true;
     const sx = (cx - span / 2 + MAP_HALF) / (MAP_HALF * 2) * 256, sy = (cz - span / 2 + MAP_HALF) / (MAP_HALF * 2) * 256, sw = span / (MAP_HALF * 2) * 256;
     g.fillStyle = '#10140c'; g.fillRect(0, 0, size, size); g.drawImage(mapBase, sx, sy, sw, sw, 0, 0, size, size);
-    g.strokeStyle = '#8a8472'; g.lineWidth = Math.max(2, 5 * k); g.beginPath(); g.moveTo(X(-200), Y(0)); g.lineTo(X(200), Y(0)); g.moveTo(X(0), Y(-200)); g.lineTo(X(0), Y(200)); g.stroke();
+    g.strokeStyle = '#8a8472'; g.lineWidth = Math.max(2, 5 * k); g.beginPath(); const RH = G.flatHalf - 10; g.moveTo(X(-RH), Y(0)); g.lineTo(X(RH), Y(0)); g.moveTo(X(0), Y(-RH)); g.lineTo(X(0), Y(RH)); g.stroke();
     const dot = (list, col, r) => { g.fillStyle = col; (list || []).forEach(o => { const x = X(o.x), y = Y(o.z); g.fillRect(x - r * k, y - r * k, 2 * r * k, 2 * r * k); }); };
     dot(G.houses, '#c9c0a8', 4); dot(G.stations, '#ff9a3a', 7); dot(G.warehouses, '#b07a4a', 8); dot(G.garages, '#8a9aa8', 6); dot(G.towers, '#5ac8ff', 5); dot(G.outposts, '#6ac84a', 8); dot(G.armories, '#2f8a2f', 6);
     // игрок

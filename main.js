@@ -38,7 +38,7 @@ let uidCounter = 0, initDone = false, gameStarted = false, currentSlot = 0, day 
 // Внутри квадрата ±FLAT_HALF (дороги, дома, лут, машины) земля ровная, как раньше. За ним начинается дикая местность:
 // холмы растут с расстоянием, а у края мира поднимаются горами, через которые не пройти.
 // Высота считается из зерна мира без Math.random, поэтому у всех игроков комнаты рельеф одинаковый.
-const FLAT_HALF = 200;    // половина стороны ровной зоны
+const FLAT_HALF = 330;    // половина стороны ровной зоны (2.4.0: была 200, город вырос)
 const WORLD_HALF = 700;   // половина стороны всего мира
 const WORLD_WALK = 650;   // дальше игрок не пройдёт (горы)
 const _nSeed = (WORLD_SEED ^ 0x9E3779B9) | 0;
@@ -301,6 +301,17 @@ document.body.appendChild(vig);
 // Столкновения: colliders - плоские коробки (вид сверху), blockers - то, что останавливает пули
 const colliders = [];
 const blockers = [];
+// Город (2.4.0): сотни коробок столкновений и полов. Они лежат в сетке 16 м, и проверка идёт только по клетке игрока (или зомби).
+const CITY_CELL = 16, cityGrid = new Map(), cityKey = (ix, iz) => ix * 4096 + iz;
+function indexCity(c0, f0) { // вызывается из world/city.js после постройки: индексирует всё добавленное с c0 (столкновения) и f0 (полы)
+  const add = (it, kind, m) => {
+    const x0 = Math.floor((it.minX - m) / CITY_CELL), x1 = Math.floor((it.maxX + m) / CITY_CELL), z0 = Math.floor((it.minZ - m) / CITY_CELL), z1 = Math.floor((it.maxZ + m) / CITY_CELL);
+    for (let ix = x0; ix <= x1; ix++) for (let iz = z0; iz <= z1; iz++) { const k = cityKey(ix, iz); let e = cityGrid.get(k); if (!e) { e = { c: [], f: [] }; cityGrid.set(k, e); } e[kind].push(it); }
+    it.g = 1;
+  };
+  for (let i = c0; i < colliders.length; i++) add(colliders[i], 'c', 1.5);
+  for (let i = f0; i < floors.length; i++) add(floors[i], 'f', 0.3);
+}
 
 const box = (w, h, d, color, x, y, z, solid = false) => {
   const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshStandardMaterial({ color }));
@@ -314,8 +325,9 @@ const box = (w, h, d, color, x, y, z, solid = false) => {
 };
 
 // Выталкивает позицию из препятствий списка (r - радиус тела)
-function resolveAgainst(list, pos, r, feet) {
+function resolveAgainst(list, pos, r, feet, skipG) {
   for (const c of list) {
+    if (skipG && c.g) continue;                                     // городские - в сетке
     if (c.top !== undefined && feet > c.top - 0.3) continue;
     if (c.bottom !== undefined && feet < c.bottom - 0.5) continue; // препятствие только для тех, кто стоит не ниже bottom (мебель и стены верхних этажей)
     const px = Math.max(c.minX, Math.min(pos.x, c.maxX));
@@ -341,7 +353,9 @@ function resolveAgainst(list, pos, r, feet) {
 // Выталкивает позицию из всех препятствий (r - радиус тела)
 function resolveCollisions(pos, r) {
   const feet = pos.y !== undefined ? pos.y - 1.7 : 0; // высота ног: стоя на крыше стены ниже ног не мешают
-  resolveAgainst(colliders, pos, r, feet);
+  resolveAgainst(colliders, pos, r, feet, true);
+  const ce = cityGrid.get(cityKey(Math.floor(pos.x / CITY_CELL), Math.floor(pos.z / CITY_CELL)));
+  if (ce) resolveAgainst(ce.c, pos, r, feet);
   if (Math.abs(pos.x) > FLAT_HALF - 4 || Math.abs(pos.z) > FLAT_HALF - 4) { // дикая местность: смотрим только соседние клетки
     const ix = Math.floor(pos.x / WILD_CELL), iz = Math.floor(pos.z / WILD_CELL);
     for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) {
@@ -730,9 +744,14 @@ function buildHouse(x, z, st) {
   finish();
 }
 
+// 2.4.0: частные дома больше не стоят где попало: они встают в скверы между многоквартирными (x = ±46, ±138) на линии рядов (z = ±15, ±37, ±67 ...)
+const SNAP_X = [-138, -46, 46, 138], SNAP_Z = [-141, -119, -89, -67, -37, -15, 15, 37, 67, 89, 119, 141];
+const snapTo = (v, list) => list.reduce((b, c) => Math.abs(c - v) < Math.abs(b - v) ? c : b);
 for (let i = 0; i < 8; i++) {
-  const x = (Math.random() - 0.5) * 200, z = (Math.random() - 0.5) * 200;
+  let x = (Math.random() - 0.5) * 200, z = (Math.random() - 0.5) * 200;
   if ((Math.abs(x) < 15 && Math.abs(z) < 15) || Math.abs(x) < 8 || Math.abs(z) < 8) continue;
+  x = snapTo(x, SNAP_X); z = snapTo(z, SNAP_Z);
+  if (housePositions.some(h => Math.hypot(h.x - x, h.z - z) < 16)) continue;   // два дома на одно место не ставим
   buildHouse(x, z, i % 3);
   // деревья внутри дома и на крыльце убираем
   for (let k = trees.length - 1; k >= 0; k--) {
@@ -748,8 +767,8 @@ for (let i = 0; i < 8; i++) {
 
 // --- Дороги, пятна травы, камни и кусты ---
 {
-  const roadMat = new THREE.MeshStandardMaterial({ color: 0x6f6350, roughness: 1, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-  [[400, 7], [7, 400]].forEach(([w, d]) => {
+  const roadMat = new THREE.MeshStandardMaterial({ color: 0x3a3b3d, roughness: 1, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  [[FLAT_HALF * 2 - 20, 9], [9, FLAT_HALF * 2 - 20]].forEach(([w, d]) => {   // главные оси города: асфальт 9 м
     const r = new THREE.Mesh(new THREE.PlaneGeometry(w, d), roadMat);
     r.rotation.x = -Math.PI / 2; r.position.y = 0.02; scene.add(r);
   });
@@ -4239,8 +4258,14 @@ const MAX_BENCHES = 2;
 function surfaceAt(x, z, feet) { // на какой высоте стоять в этой точке
   let best = Math.max(terrainY(x, z), SWIM_Y); // в озере ноги не глубже SWIM_Y: игрок плывёт
   for (const f of floors) {
+    if (f.g) continue;                                  // городские - в сетке
     if (x < f.minX || x > f.maxX || z < f.minZ || z > f.maxZ) continue;
     if (f.y <= feet + 0.6 && f.y > best) best = f.y; // ступенька не выше 0,6 м
+  }
+  const ce = cityGrid.get(cityKey(Math.floor(x / CITY_CELL), Math.floor(z / CITY_CELL)));
+  if (ce) for (const f of ce.f) {
+    if (x < f.minX || x > f.maxX || z < f.minZ || z > f.maxZ) continue;
+    if (f.y <= feet + 0.6 && f.y > best) best = f.y;
   }
   return best;
 }
@@ -6295,7 +6320,7 @@ function updateJet(dt) {
     const pp = { x: pos.x, z: pos.z }; resolveCollisions(pp, 2.6);
     if (Math.hypot(pp.x - pos.x, pp.z - pos.z) > 0.02) { if (J.speed > 22 && pos.y - terrainY(pos.x, pos.z) > 0.6) jetCrash(J, 'Врезался! Взрыв'); else J.speed *= 0.5; pos.x = pp.x; pos.z = pp.z; }
   }
-  if (Math.abs(pos.x) > 195 || Math.abs(pos.z) > 195) { pos.x = clamp(pos.x, -195, 195); pos.z = clamp(pos.z, -195, 195); J.speed *= 0.7; if (noticeT <= 0) notify('Граница мира: разворачивайся'); }
+  if (Math.abs(pos.x) > FLAT_HALF - 5 || Math.abs(pos.z) > FLAT_HALF - 5) { pos.x = clamp(pos.x, 5 - FLAT_HALF, FLAT_HALF - 5); pos.z = clamp(pos.z, 5 - FLAT_HALF, FLAT_HALF - 5); J.speed *= 0.7; if (noticeT <= 0) notify('Граница мира: разворачивайся'); }
   J.alt = pos.y - terrainY(pos.x, pos.z); J.pitchIn = clamp(-my * k * 12, -1, 1); J.rollIn = rollIn;
   // оружие: пушка (ЛКМ) очередями по две трассы, ракеты (F) с подвески, поочерёдно
   J.gunT -= dt; J.missT -= dt;
@@ -7067,7 +7092,7 @@ stockExtras();
 buildLakes();
 buildWilderness();
 { // Город: многоквартирные дома на сетке улиц, лут по квартирам, стартовая квартира. Строится последним: прежние части мира не сдвигаются
-  const city = buildCity({ bKit, colliders, blockers, floors, scene, h01, mulCol, trees, piles, cases, items, ammoBoxes, clearTrees, spawnItem, spawnAmmoBox, spawnZombie, carK, textPlane });
+  const city = buildCity({ flatHalf: FLAT_HALF, indexCity, bKit, colliders, blockers, floors, scene, h01, mulCol, trees, piles, cases, items, ammoBoxes, clearTrees, spawnItem, spawnAmmoBox, spawnZombie, carK, textPlane });
   if (city.spawn) Object.assign(spawnPoint, city.spawn);
   cityCells = city.cells || [];
   zombies.forEach(z => resolveCollisions(z.mesh.position, 0.6 * z.cfg.sx)); // зомби, оказавшиеся внутри новых стен, выталкиваются
@@ -7080,7 +7105,7 @@ const initSnap = {               // что было в мире с самого 
 };
 // Кат-сцены: вступление и финал живут в папке scenes/. Им отдаются только нужные куски движка и состояния игры.
 const cutscenes = initCutscenes({
-  THREE, scene, camera, renderer, zBoxes, mulberry, m4, m4mul, mulCol, bKit, h01, colliders, blockers,
+  flatHalf: FLAT_HALF, THREE, scene, camera, renderer, zBoxes, mulberry, m4, m4mul, mulCol, bKit, h01, colliders, blockers,
   carK, milTruckK, sandWallK, crateK, barrelsK, mastK, textPlane, clearTrees, terrainY, WATER_Y,
   hash: n => _hash2(n, 733),                       // число 0..1 из зерна мира: точка эвакуации у всех игроков одна
   get yaw() { return yaw; }, set yaw(v) { yaw = v; }, get pitch() { return pitch; }, set pitch(v) { pitch = v; },
