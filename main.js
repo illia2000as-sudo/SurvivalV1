@@ -4,9 +4,11 @@ import { createWeaponModels } from './models/weapons.js'; // охотничья 
 import { createItemModels } from './models/items.js'; // модели предметов: консервы, вода, аптечки, канистра, ящик патронов
 import { createJetModels } from './models/jet.js'; // истребитель, РПГ и ракета (админ)
 import { buildCity } from './world/city.js';       // город многоквартирных домов и стартовая квартира
-import { loadGlbModels, createSurvivor, updateSurvivor, makeJeepRig } from './models/glbModels.js'; // джип и выживший из GLB (2.5.0)
-
-const GLBM = await loadGlbModels();   // { jeep, survivor }: поле null, если модель не загрузилась (тогда работают процедурные)
+// Джип и выживший из GLB (2.5.0). Модуль подключается динамически: если он или загрузчик GLTF не найдутся, игра работает на процедурных моделях.
+let GL = null;
+try { GL = await import('./models/glbModels.js'); } catch (err) { console.warn('GLB-модели отключены:', err); }
+let GLBM = { jeep: null, survivor: null };   // поле null, если модель не загрузилась (тогда работают процедурные)
+if (GL) { try { GLBM = await GL.loadGlbModels(); } catch (err) { console.warn('GLB-модели не загрузились:', err); } }
 
 // --- Сохранения: мир строится от числа (зерна), поэтому его можно воссоздать точно таким же ---
 let bootInfo = null;
@@ -3413,7 +3415,7 @@ function updateBikeCamera() { // вид от первого лица (C - сме
 
 // --- Джип: четырёхколёсный транспорт (найди в гараже или у заправки) ---
 function createJeep() {
-  if (GLBM.jeep) { try { return makeJeepRig(GLBM.jeep, GLBM.survivor); } catch (err) { console.warn('Джип из GLB не собрался, беру процедурный:', err); GLBM.jeep = null; } }
+  if (GLBM.jeep) { try { return GL.makeJeepRig(GLBM.jeep, GLBM.survivor); } catch (err) { console.warn('Джип из GLB не собрался, беру процедурный:', err); GLBM.jeep = null; } }
   return createJeepProc();
 }
 function createJeepProc() {
@@ -5389,14 +5391,14 @@ function updateGlbAvatar(av, p, dt) {
     if (!arm.ikT || dead) continue;
     ik[k] = { t: up.localToWorld(new THREE.Vector3(arm.ikT[0], arm.ikT[1], arm.ikT[2])), p: new THREE.Vector3(arm.ikPole[0], arm.ikPole[1], arm.ikPole[2]).transformDirection(up.matrixWorld) };
   }
-  updateSurvivor(av.gm, dt, { G: s.gait, R: s.run, phase: s.phase, dead, seated, lean: { x: up.rotation.x, y: up.rotation.y }, pitch: p.pt || 0, head: { x: P.head.rotation.x, y: P.head.rotation.y }, ik });
+  GL.updateSurvivor(av.gm, dt, { G: s.gait, R: s.run, phase: s.phase, dead, seated, lean: { x: up.rotation.x, y: up.rotation.y }, pitch: p.pt || 0, head: { x: P.head.rotation.x, y: P.head.rotation.y }, ik });
 }
 // Аватары других игроков
 function makeAvatar(name, idx) {
   const sv = buildSurvivor(idx), g = sv.g;
   let gm = null;
   if (GLBM.survivor) {      // настоящая модель: старая остаётся невидимым каркасом (оружие, отдача, замах, падение считаются по нему)
-    try { gm = createSurvivor(GLBM.survivor, idx); g.traverse(o => { if (o.isMesh) o.visible = false; }); sv.body.add(gm.root); }
+    try { gm = GL.createSurvivor(GLBM.survivor, idx); g.traverse(o => { if (o.isMesh) o.visible = false; }); sv.body.add(gm.root); }
     catch (err) { console.warn('Выживший из GLB не собрался:', err); GLBM.survivor = null; gm = null; }
   }
   const c = document.createElement('canvas'); c.width = 256; c.height = 64;

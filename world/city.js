@@ -5,7 +5,7 @@
 // Все места и вид считаются из координат (h01), Math.random не нужен. Игрок на новой игре просыпается в квартире на втором этаже.
 export function buildCity(G) {
   const { bKit, colliders, blockers, floors, scene, h01, mulCol } = G;
-  const T = 0.3, FH = 3.0, HX = 13, HZ = 6, MAXB = 96;
+  const T = 0.3, FH = 3.0, HX = 13, HZ = 6, MAXB = 60;
   const c0 = colliders.length, f0 = floors.length;     // всё, что добавит город, потом попадёт в сетку быстрого поиска
   const treeCols = new Set(G.trees.map(t => t.collider));
   const overlap = (a, b) => a.minX < b.maxX && a.maxX > b.minX && a.minZ < b.maxZ && a.maxZ > b.minZ;

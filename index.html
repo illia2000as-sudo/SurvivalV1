@@ -5,6 +5,14 @@
 <title>DeadZone</title>
 </head>
 <body style="margin:0; overflow:hidden">
+<!-- Если игра не стартует, причина (ошибка кода) покажется красным текстом на экране -->
+<script>
+(function () {
+  function show(t) { var d = document.getElementById('dz-err'); if (!d) { d = document.createElement('pre'); d.id = 'dz-err'; d.style.cssText = 'position:fixed;left:0;top:0;right:0;max-height:100%;overflow:auto;margin:0;padding:10px;background:#300;color:#fbb;font:12px/1.4 monospace;z-index:99999;white-space:pre-wrap'; document.body.appendChild(d); } d.textContent += t + '\n'; }
+  window.addEventListener('error', function (e) { show('Ошибка: ' + e.message + '\n  ' + (e.filename || '') + ':' + (e.lineno || '') + ':' + (e.colno || '') + (e.error && e.error.stack ? '\n' + e.error.stack : '')); });
+  window.addEventListener('unhandledrejection', function (e) { var r = e.reason; show('Ошибка (promise): ' + (r && r.stack ? r.stack : r)); });
+})();
+</script>
 <!-- PeerJS нужен для мультиплеера (создаёт глобальный window.Peer) -->
 <script src="./node_modules/peerjs/dist/peerjs.min.js"></script>
 <script type="importmap">
