@@ -4,6 +4,9 @@ import { createWeaponModels } from './models/weapons.js'; // охотничья 
 import { createItemModels } from './models/items.js'; // модели предметов: консервы, вода, аптечки, канистра, ящик патронов
 import { createJetModels } from './models/jet.js'; // истребитель, РПГ и ракета (админ)
 import { buildCity } from './world/city.js';       // город многоквартирных домов и стартовая квартира
+import { loadGlbModels, createSurvivor, updateSurvivor, makeJeepRig } from './models/glbModels.js'; // джип и выживший из GLB (2.5.0)
+
+const GLBM = await loadGlbModels();   // { jeep, survivor }: поле null, если модель не загрузилась (тогда работают процедурные)
 
 // --- Сохранения: мир строится от числа (зерна), поэтому его можно воссоздать точно таким же ---
 let bootInfo = null;
@@ -3410,6 +3413,10 @@ function updateBikeCamera() { // вид от первого лица (C - сме
 
 // --- Джип: четырёхколёсный транспорт (найди в гараже или у заправки) ---
 function createJeep() {
+  if (GLBM.jeep) { try { return makeJeepRig(GLBM.jeep, GLBM.survivor); } catch (err) { console.warn('Джип из GLB не собрался, беру процедурный:', err); GLBM.jeep = null; } }
+  return createJeepProc();
+}
+function createJeepProc() {
   const root = new THREE.Group(), tilt = new THREE.Group();
   root.add(tilt);
   const mat = (c, r, m, ex) => new THREE.MeshStandardMaterial(Object.assign({ color: c, roughness: r, metalness: m, flatShading: true }, ex || {}));
@@ -5259,6 +5266,7 @@ const v3len = a => Math.hypot(a[0], a[1], a[2]) || 1, v3dot = (a, b) => a[0] * b
 const v3cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const v3norm = a => { const l = v3len(a); return [a[0] / l, a[1] / l, a[2] / l]; };
 function solveArm(arm, S, T, pole) {
+  arm.ikT = T; arm.ikPole = pole;                                                          // для модели из GLB: куда тянется кисть (в пространстве корпуса)
   const L1 = SURV_L1, L2 = SURV_L2;
   const v = [T[0] - S[0], T[1] - S[1], T[2] - S[2]], d = v3len(v), u = [v[0] / d, v[1] / d, v[2] / d];
   const dd = Math.min(L1 + L2 - 0.004, Math.max(Math.abs(L1 - L2) + 0.02, d));            // дотянуться можно только в пределах длины руки
@@ -5273,7 +5281,7 @@ function solveArm(arm, S, T, pole) {
   const q = quatFromBasis(X, Y, Z);
   arm.quaternion.set(q[0], q[1], q[2], q[3]); arm.fore.rotation.x = beta;
 }
-function freeArm(arm, side, swing, flex) { arm.rotation.set(swing, 0, side * 0.06); arm.fore.rotation.x = -flex; } // свободная рука: качается, локоть согнут вперёд
+function freeArm(arm, side, swing, flex) { arm.ikT = null; arm.rotation.set(swing, 0, side * 0.06); arm.fore.rotation.x = -flex; } // свободная рука: качается, локоть согнут вперёд
 
 // --- Оружие в руках: где держать, куда класть вторую руку, где дульный срез. Координаты в пространстве корпуса (начало на поясе) ---
 const WEAPON_HOLD = {
@@ -5372,15 +5380,31 @@ function animateSurvivor(av, p, dt) {
   } else { P.legL.rotation.z = P.legR.rotation.z = 0; }
 }
 
+// Модель из GLB повторяет движения невидимого каркаса: темп шагов, наклон корпуса, голова, цели рук (оружие, руль)
+function updateGlbAvatar(av, p, dt) {
+  const P = av.parts, up = P.upper, s = av.s, dead = p.hp <= 0, seated = !dead && (p.w === 'bike' || p.w === 'car');
+  av.g.updateMatrixWorld(true);
+  const ik = {};
+  for (const [k, arm] of [['R', P.armL], ['L', P.armR]]) { // armL каркаса - правая рука аватара (в ней оружие), armR - левая
+    if (!arm.ikT || dead) continue;
+    ik[k] = { t: up.localToWorld(new THREE.Vector3(arm.ikT[0], arm.ikT[1], arm.ikT[2])), p: new THREE.Vector3(arm.ikPole[0], arm.ikPole[1], arm.ikPole[2]).transformDirection(up.matrixWorld) };
+  }
+  updateSurvivor(av.gm, dt, { G: s.gait, R: s.run, phase: s.phase, dead, seated, lean: { x: up.rotation.x, y: up.rotation.y }, pitch: p.pt || 0, head: { x: P.head.rotation.x, y: P.head.rotation.y }, ik });
+}
 // Аватары других игроков
 function makeAvatar(name, idx) {
   const sv = buildSurvivor(idx), g = sv.g;
+  let gm = null;
+  if (GLBM.survivor) {      // настоящая модель: старая остаётся невидимым каркасом (оружие, отдача, замах, падение считаются по нему)
+    try { gm = createSurvivor(GLBM.survivor, idx); g.traverse(o => { if (o.isMesh) o.visible = false; }); sv.body.add(gm.root); }
+    catch (err) { console.warn('Выживший из GLB не собрался:', err); GLBM.survivor = null; gm = null; }
+  }
   const c = document.createElement('canvas'); c.width = 256; c.height = 64;
   const x = c.getContext('2d'); x.font = 'bold 34px monospace'; x.textAlign = 'center'; x.lineWidth = 6; x.strokeStyle = '#000'; x.strokeText(name, 128, 44); x.fillStyle = '#fff'; x.fillText(name, 128, 44);
   const label = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), transparent: true }));
   label.scale.set(2.4, 0.6, 1); label.position.set(0, 2.35, 0); g.add(label);
   scene.add(g);
-  return { g, body: sv.body, parts: sv.parts, holders: {}, s: { phase: 0, idle: 0, gait: 0, run: 0, low: 0, recoil: 0, flashT: 0, swingT: -1, hitT: 0, deadT: 0 } };
+  return { g, body: sv.body, parts: sv.parts, gm, holders: {}, s: { phase: 0, idle: 0, gait: 0, run: 0, low: 0, recoil: 0, flashT: 0, swingT: -1, hitT: 0, deadT: 0 } };
 }
 function upsertPlayer(id, name) {
   let p = net.players.get(id);
@@ -5395,6 +5419,7 @@ function updateAvatars(dt) {
     av.g.position.x += (p.x - av.g.position.x) * k; av.g.position.z += (p.z - av.g.position.z) * k; av.g.position.y += ((p.y - 1.7) - av.g.position.y) * k;
     let dr = (p.yaw + Math.PI) - av.g.rotation.y; dr = Math.atan2(Math.sin(dr), Math.cos(dr)); av.g.rotation.y += dr * k;
     animateSurvivor(av, p, dt);
+    if (av.gm) updateGlbAvatar(av, p, dt);
   });
 }
 function removePlayer(id) {

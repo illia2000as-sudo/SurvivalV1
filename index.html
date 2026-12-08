@@ -8,7 +8,7 @@
 <!-- PeerJS нужен для мультиплеера (создаёт глобальный window.Peer) -->
 <script src="./node_modules/peerjs/dist/peerjs.min.js"></script>
 <script type="importmap">
-{ "imports": { "three": "./node_modules/three/build/three.module.js" } }
+{ "imports": { "three": "./node_modules/three/build/three.module.js", "three/addons/": "./node_modules/three/examples/jsm/" } }
 </script>
 <script type="module" src="main.js"></script>
 </body>
