@@ -5382,6 +5382,24 @@ function animateSurvivor(av, p, dt) {
   } else { P.legL.rotation.z = P.legR.rotation.z = 0; }
 }
 
+// Вид со стороны на себя (клавиша T, 2.6.0): тот же аватар, что видят другие игроки; камера отодвигается назад
+let selfView = false, selfAv = null;
+const _selfDir = new THREE.Vector3(), _selfPos = new THREE.Vector3();
+function renderSelfView(rawDt) {
+  const on = selfView && gameStarted && !riding;
+  if (!on) { if (selfAv) selfAv.g.visible = false; renderer.render(scene, camera); return; }
+  if (!selfAv) { selfAv = makeAvatar('', 0); selfAv.g.traverse(o => { if (o.isSprite) o.visible = false; }); scene.add(selfAv.g); }
+  const st = ownState(), dt = Math.min(rawDt, 0.05);
+  selfAv.g.visible = true; selfAv.g.position.set(st.x, st.y - 1.7, st.z); selfAv.g.rotation.y = st.yaw + Math.PI;
+  animateSurvivor(selfAv, st, dt);
+  if (selfAv.gm) updateGlbAvatar(selfAv, st, dt);
+  const vm = [gun, sgun, axeRig, akRig, rifleRig, macheteRig, rpg.root], was = vm.map(o => o.visible);   // оружие от первого лица во время вида со стороны прячем
+  vm.forEach(o => { o.visible = false; });
+  _selfPos.copy(camera.position); camera.getWorldDirection(_selfDir);
+  camera.position.addScaledVector(_selfDir, -3.4); camera.position.y += 0.4;
+  renderer.render(scene, camera);
+  camera.position.copy(_selfPos); vm.forEach((o, i) => { o.visible = was[i]; });
+}
 // Модель из GLB повторяет движения невидимого каркаса: темп шагов, наклон корпуса, голова, цели рук (оружие, руль)
 function updateGlbAvatar(av, p, dt) {
   const P = av.parts, up = P.upper, s = av.s, dead = p.hp <= 0, seated = !dead && (p.w === 'bike' || p.w === 'car');
@@ -5785,6 +5803,7 @@ addEventListener('keydown', e => {
   if (e.code === 'KeyR') startReload();
   if (e.code === 'KeyB' && !riding) buildMode = !buildMode;
   if (e.code === 'KeyC' && riding) camView = camView === 'fp' ? 'chase' : 'fp';
+  if (e.code === 'KeyT' && gameStarted && !riding) { selfView = !selfView; notify(selfView ? 'Вид со стороны (T - вернуться)' : 'Вид от первого лица'); }   // посмотреть на своего персонажа
   if (buildMode) {
     if (e.code >= 'Digit1' && e.code <= ('Digit' + pieceKeys.length)) selPiece = pieceKeys[+e.code.slice(5) - 1];
     if (e.code === 'KeyQ') rot = (rot + 1) % 4;
@@ -6830,7 +6849,7 @@ function loop() {
     camera.position.set(Math.cos(tt) * 34, 13, Math.sin(tt) * 34); camera.rotation.set(0, 0, 0); camera.lookAt(0, 3, 0);
   }
   cutscenes.update(rawDt);       // кат-сцены управляют камерой после остального кадра
-  renderer.render(scene, camera);
+  renderSelfView(rawDt);
   requestAnimationFrame(loop);
 }
 // --- Озёра и дикая местность (1.9.0) ---

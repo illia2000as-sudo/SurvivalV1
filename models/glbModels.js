@@ -3,13 +3,12 @@
 //  - выживший: клипы Idle и Walk (из одного исходного клипа), бег = ходьба в темпе бега, оружие и руки ведёт обратная кинематика по настоящим костям.
 // Если модели не загрузились, main.js работает на прежних процедурных моделях.
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
+import { parseGLB, cloneSkinned } from './glbLite.js';   // свой мини-загрузчик: three/addons не нужен
 import { JEEP_B64, SURVIVOR_B64 } from './glb_data.js';
 
 const V3 = THREE.Vector3, Q4 = THREE.Quaternion;
 const b64ToBuf = s => { const bin = atob(s), a = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i); return a.buffer; };
-const parse = (loader, b64) => new Promise((res, rej) => loader.parse(b64ToBuf(b64), '', res, rej));
+const parse = b64 => parseGLB(b64ToBuf(b64));
 const markShared = root => root.traverse(o => { // шаблон общий для всех копий: не освобождаем его при удалении одной копии
   if (o.geometry) o.geometry.userData.shared = true;
   if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => { m.userData.shared = true; if (m.map) m.map.anisotropy = 4; });
@@ -17,10 +16,9 @@ const markShared = root => root.traverse(o => { // шаблон общий дл�
 
 export async function loadGlbModels() {
   const out = { jeep: null, survivor: null };
-  const loader = new GLTFLoader();
-  try { const g = await parse(loader, JEEP_B64); markShared(g.scene); out.jeep = { scene: g.scene }; }
+  try { const g = await parse(JEEP_B64); markShared(g.scene); out.jeep = { scene: g.scene }; }
   catch (err) { console.warn('Модель джипа не загрузилась, остаётся процедурная:', err); }
-  try { const g = await parse(loader, SURVIVOR_B64); markShared(g.scene); out.survivor = { scene: g.scene, clips: g.animations }; }
+  try { const g = await parse(SURVIVOR_B64); markShared(g.scene); out.survivor = { scene: g.scene, clips: g.animations }; }
   catch (err) { console.warn('Модель выжившего не загрузилась, остаётся процедурная:', err); }
   return out;
 }

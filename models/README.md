@@ -17,6 +17,7 @@
 ## glbModels.js и glb_data.js (2.5.0)
 
 * `glb_data.js` хранит две модели в base64 (`JEEP_B64`, `SURVIVOR_B64`). Заменить модель можно, подставив новый base64 (скелет выжившего должен иметь кости с именами Hips, Spine, Spine1, Spine2, Neck, Head, Left/Right UpLeg, Leg, Foot, Arm, ForeArm, Hand и клипы Idle и Walk; у джипа должны быть узлы Lamps, wheel_fl, wheel_fr, wheel_rl, wheel_rr, нос в -Z).
-* `loadGlbModels()` вызывается в `main.js` через top-level await и возвращает `{ jeep, survivor }` (поле `null`, если модель не загрузилась).
+* `glbLite.js`: свой загрузчик GLB (`parseGLB`, `cloneSkinned`), без `three/addons`. Поддерживает только то, что есть в двух моделях (один примитив на меш, скелеты, JPEG-текстуры внутри GLB, линейные анимации). Для других моделей может понадобиться штатный GLTFLoader.
+* `loadGlbModels()` вызывается в `main.js` через динамический import и top-level await и возвращает `{ jeep, survivor }` (поле `null`, если модель не загрузилась).
 * `makeJeepRig()` возвращает ту же «оснастку», что процедурный `createJeepProc()` в `main.js` (root, tilt, steerL/steerR, spins, M.lens/M.tail, eye, driver, exhaustPos).
 * `createSurvivor()` и `updateSurvivor()` ведут скелет: клипы по весам ходьбы и бега, наклон корпуса, голова, сидячая поза, IK рук. Цели рук приходят из `main.js` (`updateGlbAvatar`) от невидимого каркаса аватара.
