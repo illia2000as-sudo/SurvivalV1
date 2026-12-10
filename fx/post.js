@@ -25,6 +25,9 @@ export function createPost(THREE, renderer) {
     float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
     void main() {
       vec3 c = texture2D(tScene, vUv).rgb;
+      vec2 px = 1.0 / res;                                                                     // лёгкая резкость
+      vec3 n = (texture2D(tScene, vUv + vec2(px.x, 0.0)).rgb + texture2D(tScene, vUv - vec2(px.x, 0.0)).rgb + texture2D(tScene, vUv + vec2(0.0, px.y)).rgb + texture2D(tScene, vUv - vec2(0.0, px.y)).rgb) * 0.25;
+      c = max(c + clamp(c - n, -0.12, 0.12) * 0.45 * grade, 0.0);
       c += (texture2D(tB1, vUv).rgb * 0.65 + texture2D(tB2, vUv).rgb * 0.9) * bloom;
       float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
       vec3 g = mix(vec3(l), c, 1.1);                                                          // насыщеннее

@@ -198,6 +198,13 @@ let POST = null, postOn = true;
 try { postOn = localStorage.getItem('dz_post') !== '0'; } catch (e) { /* нет доступа */ }
 try { POST = (await import('./fx/post.js')).createPost(THREE, renderer); } catch (err) { console.warn('Постобработка отключена:', err); }
 renderer.debug.onShaderError = () => { if (POST && postOn) { postOn = false; console.warn('Постобработка выключена из-за ошибки шейдера'); } };   // страховка: лучше прежняя картинка, чем чёрный экран
+function applyShadowQuality() { // с эффектами (F8) тени вдвое чётче
+  const n = Math.min(postOn ? 4096 : 2048, renderer.capabilities.maxTextureSize);
+  if (sun.shadow.mapSize.x === n) return;
+  sun.shadow.mapSize.set(n, n);
+  if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
+}
+applyShadowQuality();
 function renderFX() { if (POST && postOn) POST.render(scene, camera, performance.now() / 1000); else renderer.render(scene, camera); }
 
 // --- Мир ---
@@ -4193,12 +4200,11 @@ avatar.src = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHe
 avatar.style.cssText = 'position:fixed;top:10px;left:10px;width:64px;height:64px;image-rendering:pixelated;border:2px solid #5a6b45;border-radius:8px;background:#181c18';
 document.body.appendChild(avatar);
 const hotbar = document.createElement('div');
-hotbar.style.cssText = 'position:fixed;bottom:15px;left:50%;transform:translateX(-50%);color:#fff;font:20px monospace;text-shadow:1px 1px 3px #000;background:rgba(0,0,0,0.4);padding:8px 16px;border-radius:6px;white-space:normal;max-width:94vw;text-align:center';
+hotbar.style.cssText = 'position:fixed;bottom:15px;left:50%;transform:translateX(-50%);color:#fff;font:20px monospace;text-shadow:1px 1px 3px #000;background:rgba(12,16,14,0.68);border:1px solid rgba(255,255,255,0.14);box-shadow:0 6px 20px rgba(0,0,0,0.35);padding:8px 16px;border-radius:12px;white-space:normal;max-width:94vw;text-align:center';
 document.body.appendChild(hotbar);
-let lastHot = '';
+let lastHot = '', lastHud = '';
 const cross = document.createElement('div');
-cross.textContent = '+';
-cross.style.cssText = 'position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);color:#fff;font:24px monospace';
+cross.style.cssText = 'position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);width:5px;height:5px;border-radius:50%;background:#fff;box-shadow:0 0 0 1px rgba(0,0,0,.7);pointer-events:none';
 document.body.appendChild(cross);
 
 // --- Костёр: камни, поленья, угли, живое пламя, искры и дым ---
@@ -5440,20 +5446,61 @@ function animateSurvivor(av, p, dt) {
 // Вид со стороны на себя (клавиша T, 2.6.0): тот же аватар, что видят другие игроки; камера отодвигается назад
 let selfView = false, selfAv = null;
 const _selfDir = new THREE.Vector3(), _selfPos = new THREE.Vector3();
+// Свободная камера (клавиша G): летает вокруг своего персонажа. Сам игрок (camera) остаётся на месте, камера переносится только на время отрисовки.
+let freeCam = false;
+const fc = { pos: new THREE.Vector3(), yaw: 0, pitch: 0, pose: 1, keys: {} };
+const fcHint = document.createElement('div');
+fcHint.style.cssText = 'position:fixed;bottom:15px;left:50%;transform:translateX(-50%);color:#fff;font:15px monospace;background:rgba(0,0,0,.55);padding:7px 14px;border-radius:8px;display:none;text-align:center;max-width:94vw';
+fcHint.textContent = 'СВОБОДНАЯ КАМЕРА: мышь, WASD, Space/C вверх-вниз, Shift быстрее | 1 стоит, 2 идёт, 3 бежит | R к персонажу | G выход';
+document.body.appendChild(fcHint);
+function fcFocus() { // встать перед персонажем лицом к нему
+  fc.pos.set(camera.position.x - Math.sin(yaw) * 2.8, camera.position.y - 0.4, camera.position.z - Math.cos(yaw) * 2.8);
+  fc.yaw = yaw + Math.PI; fc.pitch = -0.1;
+}
+function setFreeCam(on) {
+  if (on && (!gameStarted || riding || health <= 0 || rfAim > 0.05)) return;
+  freeCam = on; fc.keys = {}; fc.pose = 1;
+  for (const k in keys) keys[k] = false;
+  mouseDown = false; aiming = false;
+  fcHint.style.display = on ? 'block' : 'none';
+  if (on) fcFocus();
+}
+function moveFreeCam(dt) {
+  const k = fc.keys, v = (k.ShiftLeft ? 7 : 2.5) * dt, f = (k.KeyW ? v : 0) - (k.KeyS ? v : 0), r = (k.KeyD ? v : 0) - (k.KeyA ? v : 0);
+  fc.pos.x += -Math.sin(fc.yaw) * Math.cos(fc.pitch) * f + Math.cos(fc.yaw) * r;
+  fc.pos.z += -Math.cos(fc.yaw) * Math.cos(fc.pitch) * f - Math.sin(fc.yaw) * r;
+  fc.pos.y += Math.sin(fc.pitch) * f + (k.Space ? v : 0) - (k.KeyC ? v : 0);
+  const d = fc.pos.distanceTo(camera.position);
+  if (d > 30) fc.pos.lerp(camera.position, 1 - 30 / d);          // не дальше 30 м: тени и мир считаются вокруг игрока
+  fc.pos.y = Math.max(fc.pos.y, terrainY(fc.pos.x, fc.pos.z) + 0.15);
+}
+const _selfQ = new THREE.Quaternion();
 function renderSelfView(rawDt) {
-  const on = selfView && gameStarted && !riding;
+  if (freeCam && (!gameStarted || riding || health <= 0 || menuOpen || cutscenes.cut.active)) setFreeCam(false);
+  const on = (selfView || freeCam) && gameStarted && !riding;
   if (!on) { if (selfAv) selfAv.g.visible = false; renderFX(); return; }
   if (!selfAv) { selfAv = makeAvatar('', 0); selfAv.g.traverse(o => { if (o.isSprite) o.visible = false; }); scene.add(selfAv.g); }
   const st = ownState(), dt = Math.min(rawDt, 0.05);
+  if (freeCam) { st.mv = fc.pose > 1 ? 1 : 0; st.sp = fc.pose === 3 ? 1 : 0; }
   selfAv.g.visible = true; selfAv.g.position.set(st.x, st.y - 1.7, st.z); selfAv.g.rotation.y = st.yaw + Math.PI;
   animateSurvivor(selfAv, st, dt);
   if (selfAv.gm) updateGlbAvatar(selfAv, st, dt);
-  const vm = [gun, sgun, axeRig, akRig, rifleRig, macheteRig, rpg.root], was = vm.map(o => o.visible);   // оружие от первого лица во время вида со стороны прячем
+  const vm = camera.children.filter(o => !o.isLight), was = vm.map(o => o.visible), light = flash.intensity;   // всё, что в руках, прячем
   vm.forEach(o => { o.visible = false; });
-  _selfPos.copy(camera.position); camera.getWorldDirection(_selfDir);
-  camera.position.addScaledVector(_selfDir, -3.4); camera.position.y += 0.4;
+  _selfPos.copy(camera.position); _selfQ.copy(camera.quaternion);
+  if (freeCam) {
+    moveFreeCam(dt);
+    camera.position.copy(fc.pos); camera.rotation.set(fc.pitch, fc.yaw, 0);
+    if (camera.fov !== SETTINGS.fov) { camera.fov = SETTINGS.fov; camera.updateProjectionMatrix(); }
+    flash.intensity = 0; sunGlow.style.display = sunRays.style.display = 'none';
+  } else {
+    camera.getWorldDirection(_selfDir);
+    camera.position.addScaledVector(_selfDir, -3.4); camera.position.y += 0.4;
+  }
+  sky.position.copy(camera.position);
   renderFX();
-  camera.position.copy(_selfPos); vm.forEach((o, i) => { o.visible = was[i]; });
+  camera.position.copy(_selfPos); camera.quaternion.copy(_selfQ); flash.intensity = light;
+  vm.forEach((o, i) => { o.visible = was[i]; });
 }
 // Модель из GLB повторяет движения невидимого каркаса: темп шагов, наклон корпуса, голова, цели рук (оружие, руль)
 function updateGlbAvatar(av, p, dt) {
@@ -5466,6 +5513,13 @@ function updateGlbAvatar(av, p, dt) {
   }
   GL.updateSurvivor(av.gm, dt, { G: s.gait, R: s.run, phase: s.phase, dead, seated, lean: { x: up.rotation.x, y: up.rotation.y }, pitch: p.pt || 0, head: { x: P.head.rotation.x, y: P.head.rotation.y }, ik });
 }
+// Мягкая тень под ногами: персонаж не «парит» над землёй
+const blobTex = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const x = c.getContext('2d'), gr = x.createRadialGradient(32, 32, 2, 32, 32, 32);
+  gr.addColorStop(0, 'rgba(0,0,0,0.55)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); x.fillStyle = gr; x.fillRect(0, 0, 64, 64);
+  return new THREE.CanvasTexture(c);
+})();
 // Аватары других игроков
 function makeAvatar(name, idx) {
   const sv = buildSurvivor(idx), g = sv.g;
@@ -5478,6 +5532,8 @@ function makeAvatar(name, idx) {
   const x = c.getContext('2d'); x.font = 'bold 34px monospace'; x.textAlign = 'center'; x.lineWidth = 6; x.strokeStyle = '#000'; x.strokeText(name, 128, 44); x.fillStyle = '#fff'; x.fillText(name, 128, 44);
   const label = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), transparent: true }));
   label.scale.set(2.4, 0.6, 1); label.position.set(0, 2.35, 0); g.add(label);
+  const blob = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 1.1), new THREE.MeshBasicMaterial({ map: blobTex, transparent: true, depthWrite: false }));
+  blob.rotation.x = -Math.PI / 2; blob.position.y = 0.025; blob.raycast = () => {}; g.add(blob);
   scene.add(g);
   return { g, body: sv.body, parts: sv.parts, gm, holders: {}, s: { phase: 0, idle: 0, gait: 0, run: 0, low: 0, recoil: 0, flashT: 0, swingT: -1, hitT: 0, deadT: 0 } };
 }
@@ -5854,11 +5910,18 @@ addEventListener('keydown', e => {
   if (net.active && e.code === 'Enter' && !menuOpen) { e.preventDefault(); openChat(); return; }
   if (e.code === 'Tab') { e.preventDefault(); toggleMenu(!menuOpen); return; }
   if (menuOpen) { if (e.code === 'Escape') toggleMenu(false); return; }
+  if (e.code === 'KeyG' && !e.repeat) { setFreeCam(!freeCam); return; }
+  if (freeCam) {
+    e.preventDefault(); fc.keys[e.code] = true;
+    if (/^Digit[123]$/.test(e.code)) fc.pose = +e.code.slice(5);
+    if (e.code === 'KeyR') fcFocus();
+    return;
+  }
   keys[e.code] = true;
   if (e.code === 'KeyR') startReload();
   if (e.code === 'KeyB' && !riding) buildMode = !buildMode;
   if (e.code === 'KeyC' && riding) camView = camView === 'fp' ? 'chase' : 'fp';
-  if (e.code === 'F8' && POST) { e.preventDefault(); postOn = !postOn; try { localStorage.setItem('dz_post', postOn ? '1' : '0'); } catch (err) { /* нет доступа */ } notify(postOn ? 'Эффекты картинки: вкл (F8)' : 'Эффекты картинки: выкл (F8)'); }
+  if (e.code === 'F8' && POST) { e.preventDefault(); postOn = !postOn; applyShadowQuality(); try { localStorage.setItem('dz_post', postOn ? '1' : '0'); } catch (err) { /* нет доступа */ } notify(postOn ? 'Эффекты картинки: вкл (F8)' : 'Эффекты картинки: выкл (F8)'); }
   if (e.code === 'KeyT' && gameStarted && !riding) { selfView = !selfView; notify(selfView ? 'Вид со стороны (T - вернуться)' : 'Вид от первого лица'); }   // посмотреть на своего персонажа
   if (buildMode) {
     if (e.code >= 'Digit1' && e.code <= ('Digit' + pieceKeys.length)) selPiece = pieceKeys[+e.code.slice(5) - 1];
@@ -5876,15 +5939,17 @@ addEventListener('keydown', e => {
     else { flashOn = !flashOn; flash.intensity = flashOn ? 25 : 0; }
   }
 });
-addEventListener('keyup', e => keys[e.code] = false);
+addEventListener('keyup', e => { keys[e.code] = false; fc.keys[e.code] = false; });
 renderer.domElement.addEventListener('click', () => {
   if (!gameStarted || cutscenes.cut.active) return;
   if (document.pointerLockElement !== renderer.domElement) renderer.domElement.requestPointerLock();
+  else if (freeCam) return;
   else if (buildMode) placePiece();
   else if (heldSlot >= 0) useHeld();
   else if (weapon !== 'ak') attack();
 });
 renderer.domElement.addEventListener('mousedown', e => {
+  if (freeCam) return;
   if (e.button === 0 && document.pointerLockElement === renderer.domElement) mouseDown = true;
   if (e.button === 2 && document.pointerLockElement === renderer.domElement && weapon === 'rifle' && !rfReloading) aiming = true; // оптика винтовки
 });
@@ -5892,6 +5957,7 @@ renderer.domElement.addEventListener('contextmenu', e => e.preventDefault());
 addEventListener('mouseup', e => { if (e.button === 0) mouseDown = false; if (e.button === 2) aiming = false; });
 addEventListener('mousemove', e => {
   if (document.pointerLockElement !== renderer.domElement) return;
+  if (freeCam) { fc.yaw -= e.movementX * 0.002 * SETTINGS.sens; fc.pitch = Math.max(-1.5, Math.min(1.5, fc.pitch - e.movementY * 0.002 * SETTINGS.sens)); return; }
   if (riding && drive === 'jet') { jetIn.x += e.movementX; jetIn.y += e.movementY; return; } // в истребителе мышь - тангаж и поворот
   const zs = 1 / (1 + 2.2 * rfAim); // в оптике мышь медленнее
   yaw -= e.movementX * 0.002 * SETTINGS.sens * zs;
@@ -6469,7 +6535,7 @@ function jetHud() { const J = curJet; return `Истребитель: ${Math.rou
 function jetPrompt() { if (!riding && jet && gameStarted && Math.hypot(jet.pos.x - camera.position.x, jet.pos.z - camera.position.z) < 7 && promptEl.style.display === 'none') { promptEl.textContent = '[E] Сесть в истребитель'; promptEl.style.display = 'block'; } }
 function loop() {
   const rawDt = clock.getDelta();
-  const dt = ((menuOpen && !net.active) || sleeping || !gameStarted || cutscenes.cut.active) ? 0 : Math.min(rawDt, 0.1); // в меню и во сне игра на паузе
+  const dt = ((menuOpen && !net.active) || sleeping || (freeCam && !net.active) || !gameStarted || cutscenes.cut.active) ? 0 : Math.min(rawDt, 0.1); // в меню и во сне игра на паузе
   if (rawDt > 0) fpsSmooth = fpsSmooth * 0.95 + (1 / rawDt) * 0.05;
   if (adm('god')) { health = 100; hunger = 100; thirst = 100; }
   if (adm('infAmmo')) { ammo = MAG; sgAmmo = SG_MAG; reserve = Math.max(reserve, 30); if (hasShotgun) sgReserve = Math.max(sgReserve, 30); akAmmo = AK_MAG; if (hasAK) akReserve = Math.max(akReserve, 60); rfAmmo = RF_MAG; if (hasRifle) rfReserve = Math.max(rfReserve, 15); }
@@ -6878,20 +6944,20 @@ function loop() {
 
   if (health <= 0) {
     health = 0;
-    hud.textContent = `Ты умер. Убито: ${kills}`;
+    lastHud = ''; hud.textContent = `Ты умер. Убито: ${kills}`;
     if (!deathShown) showDeathScreen();
   } else {
     if (deathShown) { deathShown = false; deathScreen.style.display = 'none'; }
-    hud.textContent =
-      `День ${day}   Здоровье: ${Math.ceil(health)}   Еда: ${Math.ceil(hunger)}   Вода: ${Math.ceil(thirst)}\n` +
-      `Убито: ${kills}   ` + (riding ? vehicleHud() : heldSlot >= 0 ? heldHud() : weapon === 'rpg' ? rpgHud() : weapon === 'pistol' ? `Пистолет: ${reloading ? 'перезарядка...' : ammo} / ${reserve}` : weapon === 'shotgun' ? `Дробовик: ${sgReloading ? 'заряжаю... ' : ''}${sgAmmo} / ${sgReserve}` : weapon === 'ak' ? `АК-47: ${akReloading ? 'перезарядка... ' : ''}${akAmmo} / ${akReserve}` : weapon === 'rifle' ? `Винтовка: ${rfReloading ? 'перезарядка... ' : rfCycleT >= 0 ? 'затвор... ' : ''}${rfAmmo} / ${rfReserve}   [ПКМ] Оптика` : weapon === 'machete' ? 'Мачете: ЛКМ - быстрый широкий удар' : 'Топор: ЛКМ - рубить и бить');
+    const bar = (n, v, c) => `<div style="display:flex;align-items:center;gap:8px;font-size:13px;margin:3px 0"><span style="width:70px">${n}</span><span style="width:150px;height:9px;background:rgba(0,0,0,.55);border-radius:5px;overflow:hidden"><span style="display:block;height:100%;width:${Math.max(0, Math.min(100, v))}%;background:${c}"></span></span><b>${Math.ceil(v)}</b></div>`;
+    const html = `<div style="font-size:15px">День ${day}</div>` + bar('Здоровье', health, '#e0534a') + bar('Еда', hunger, '#e3a13b') + bar('Вода', thirst, '#46a6e8') + `<div style="font-size:16px;margin-top:4px">` + `Убито: ${kills}   ` + (riding ? vehicleHud() : heldSlot >= 0 ? heldHud() : weapon === 'rpg' ? rpgHud() : weapon === 'pistol' ? `Пистолет: ${reloading ? 'перезарядка...' : ammo} / ${reserve}` : weapon === 'shotgun' ? `Дробовик: ${sgReloading ? 'заряжаю... ' : ''}${sgAmmo} / ${sgReserve}` : weapon === 'ak' ? `АК-47: ${akReloading ? 'перезарядка... ' : ''}${akAmmo} / ${akReserve}` : weapon === 'rifle' ? `Винтовка: ${rfReloading ? 'перезарядка... ' : rfCycleT >= 0 ? 'затвор... ' : ''}${rfAmmo} / ${rfReserve}   [ПКМ] Оптика` : weapon === 'machete' ? 'Мачете: ЛКМ - быстрый широкий удар' : 'Топор: ЛКМ - рубить и бить') + '</div>';
+    if (html !== lastHud) { hud.innerHTML = html; lastHud = html; }
   }
   const hh = String(Math.floor(gameHour)).padStart(2, '0');
   const mm = String(Math.floor((gameHour % 1) * 60)).padStart(2, '0');
   const slotsRow = `<div style="display:flex;gap:6px;justify-content:center">${[0, 1, 2, 3, 4].map(i => slotHtml(i, i === heldSlot, false)).join('')}</div>`;
   const info = buildMode
     ? '<div class="dzh">' + pieceKeys.map((k, i) => `<span class="dzh-c${selPiece === k ? ' on' : ''}"><b>${i + 1}</b><img src="${ICONS[k]}">${pieces[k].name}<i style="font-style:normal;color:${adm('freeBuild') || countOf('wood') >= pieces[k].cost ? '#9fd36a' : '#e07a6a'}">${pieces[k].cost}</i></span>`).join('') + `</div>Дерево: ${countOf('wood')}<br>[Q] поворот   [клик] поставить   [V] убрать   [B] выйти`
-    : `[F] Фонарик ${flashOn ? 'вкл' : 'выкл'}   [R] Перезарядка${hasShotgun || hasAxe || hasAK || hasRifle || hasMachete ? '   [Q] Оружие' : ''}   [1-5] В руку   [E] Взять   [B] Строить   [Tab] Меню   ${hh}:${mm}<br>Дерево: ${countOf('wood')}   Лом: ${countOf('scrap')}`;
+    : `[F] Фонарик ${flashOn ? 'вкл' : 'выкл'}   [R] Перезарядка${hasShotgun || hasAxe || hasAK || hasRifle || hasMachete ? '   [Q] Оружие' : ''}   [1-5] В руку   [E] Взять   [B] Строить   [T] Вид   [G] Камера   [Tab] Меню   ${hh}:${mm}<br>Дерево: ${countOf('wood')}   Лом: ${countOf('scrap')}`;
   const hotHtml = slotsRow + `<div style="margin-top:6px;font-size:16px">${info}</div>`;
   if (hotHtml !== lastHot) { hotbar.innerHTML = hotHtml; lastHot = hotHtml; }
 
@@ -6899,7 +6965,7 @@ function loop() {
     dbgEl.style.display = 'block';
     dbgEl.textContent = `X ${camera.position.x.toFixed(1)}  Y ${camera.position.y.toFixed(1)}  Z ${camera.position.z.toFixed(1)}   FPS ${Math.round(fpsSmooth)}   зомби ${zombies.length}  кучи ${piles.length}  объектов ${scene.children.length}`;
   } else dbgEl.style.display = 'none';
-  const uiShow = gameStarted ? '' : 'none'; // в главном меню игровой интерфейс скрыт, камера облетает базу
+  const uiShow = gameStarted && !freeCam ? '' : 'none'; // в главном меню игровой интерфейс скрыт, камера облетает базу
   hud.style.display = uiShow; hotbar.style.display = uiShow; avatar.style.display = uiShow; cross.style.display = uiShow; radar.style.display = uiShow; radarInfo.style.display = uiShow;
   if (!gameStarted) {
     gun.visible = false; sgun.visible = false; axeRig.visible = false; akRig.visible = false; rifleRig.visible = false; macheteRig.visible = false; rpg.root.visible = false;
@@ -6907,6 +6973,8 @@ function loop() {
     const tt = performance.now() / 1000 * 0.07;
     camera.position.set(Math.cos(tt) * 34, 13, Math.sin(tt) * 34); camera.rotation.set(0, 0, 0); camera.lookAt(0, 3, 0);
   }
+  if (freeCam) promptEl.style.display = 'none';
+  notice.style.display = freeCam ? 'none' : '';
   cutscenes.update(rawDt);       // кат-сцены управляют камерой после остального кадра
   renderSelfView(rawDt);
   requestAnimationFrame(loop);
