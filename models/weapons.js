@@ -9,7 +9,7 @@ export function createWeaponModels(env) {
   const matWood = mk(0.72, 0.05), matMetal = mk(0.42, 0.7), matSoft = mk(0.9, 0);
   const STEEL = 0x2a2d30, STEEL_L = 0x4a5057, STEEL_B = 0x8a9096, BLACK = 0x0d0e10, RUBBER = 0x1a1a1c;
   const WOOD = 0x7a4a22, WOOD_D = 0x4e3119, WOOD_L = 0x9a6a3a;
-  const SKIN = 0xd9a67a, SKIN_D = 0xc08e63, SKIN_L = 0xe7b88e, SLEEVE = 0x3a4a6a, SLEEVE_D = 0x2c3a56;
+  const SKIN = 0x232326, SKIN_D = 0x18181b, SKIN_L = 0x3a3a40, SKINW = 0xc89f84, SLEEVE = 0x7a2a2c, SLEEVE_D = 0x561d20;   // 2.7.0: перчатка, кожа на запястье, красная куртка (как у модели выжившего)
 
   function dirM(c, d) { // матрица 4x4: ось Z вдоль направления d, начало в точке c (детали вдоль руки)
     const l = Math.hypot(d[0], d[1], d[2]), z = [d[0] / l, d[1] / l, d[2] / l];
@@ -19,7 +19,7 @@ export function createWeaponModels(env) {
   }
   const arm = (K, wrist, dir) => { // предплечье (кожа) и рукав с манжетой, уходят от кисти по направлению dir
     const n = Math.hypot(...dir), at = o => [wrist[0] + dir[0] / n * o, wrist[1] + dir[1] / n * o, wrist[2] + dir[2] / n * o];
-    K.boxM(0.07, 0.07, 0.17, SKIN, dirM(at(0.08), dir));
+    K.boxM(0.07, 0.07, 0.17, SKINW, dirM(at(0.08), dir));
     K.boxM(0.115, 0.115, 0.8, SLEEVE, dirM(at(0.17 + 0.4), dir));
     K.boxM(0.125, 0.125, 0.035, SLEEVE_D, dirM(at(0.17 + 0.018), dir));
   };

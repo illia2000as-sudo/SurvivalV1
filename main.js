@@ -193,6 +193,13 @@ function applySettings() {
 }
 applySettings();
 
+// Постобработка (2.9.0): свечение ярких мест и цветокоррекция. F8 - включить и выключить. Если модуль не загрузился, рисуем напрямую.
+let POST = null, postOn = true;
+try { postOn = localStorage.getItem('dz_post') !== '0'; } catch (e) { /* нет доступа */ }
+try { POST = (await import('./fx/post.js')).createPost(THREE, renderer); } catch (err) { console.warn('Постобработка отключена:', err); }
+renderer.debug.onShaderError = () => { if (POST && postOn) { postOn = false; console.warn('Постобработка выключена из-за ошибки шейдера'); } };   // страховка: лучше прежняя картинка, чем чёрный экран
+function renderFX() { if (POST && postOn) POST.render(scene, camera, performance.now() / 1000); else renderer.render(scene, camera); }
+
 // --- Мир ---
 const groundTex = (() => { // трава 128x128: пятна, травинки, земля и камешки, бесшовная
   const S = 128, c = document.createElement('canvas'); c.width = c.height = S;
@@ -249,22 +256,37 @@ scene.add(ground);
 const SKY_DAY_TOP = new THREE.Color(0x5f8fc0), SKY_DAY_BOT = new THREE.Color(0xb7c6c8);
 const SKY_WARM_TOP = new THREE.Color(0x3a4f78), SKY_WARM_BOT = new THREE.Color(0xf09050);
 const SKY_NIGHT_TOP = new THREE.Color(0x03060d), SKY_NIGHT_BOT = new THREE.Color(0x0a1019);
-const WHITE = new THREE.Color(0xffffff), skyTop = new THREE.Color(), skyBot = new THREE.Color();
+const WHITE = new THREE.Color(0xffffff), skyTop = new THREE.Color(), skyBot = new THREE.Color(), FOG_WARM = new THREE.Color(0xffa070), _sunDirV = new THREE.Vector3();
 const skyMat = new THREE.ShaderMaterial({
   side: THREE.BackSide, depthWrite: false,
-  uniforms: { top: { value: new THREE.Color() }, bottom: { value: new THREE.Color() }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, sunCol: { value: new THREE.Color() }, night: { value: 0 } },
+  uniforms: { top: { value: new THREE.Color() }, bottom: { value: new THREE.Color() }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, sunCol: { value: new THREE.Color() }, night: { value: 0 }, warm: { value: 0 }, cloud: { value: 0 } },
   vertexShader: 'varying vec3 vP; void main() { vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
   fragmentShader: `
-    uniform vec3 top; uniform vec3 bottom; uniform vec3 sunDir; uniform vec3 sunCol; uniform float night;
+    uniform vec3 top; uniform vec3 bottom; uniform vec3 sunDir; uniform vec3 sunCol; uniform float night; uniform float warm; uniform float cloud;
     varying vec3 vP;
     void main() {
-      vec3 d = normalize(vP);
-      float h = clamp(d.y * 1.25 + 0.12, 0.0, 1.0);
+      vec3 d = normalize(vP), sd = normalize(sunDir);
+      float y = d.y;
+      float h = clamp(y * 1.25 + 0.12, 0.0, 1.0);
       vec3 col = mix(bottom, top, pow(h, 0.65));
-      float s = max(dot(d, normalize(sunDir)), 0.0);
-      col += sunCol * (pow(s, 700.0) * 4.0 + pow(s, 14.0) * 0.28);
-      vec3 q = floor(d * 160.0);
-      float st = step(0.9985, fract(sin(dot(q, vec3(12.9898, 78.233, 37.719))) * 43758.5453)) * night * smoothstep(0.05, 0.35, d.y);
+      float s = max(dot(d, sd), 0.0);
+      // дымка у горизонта: светлее и теплее, особенно на закате
+      float haze = exp(-max(y, 0.0) * 5.5);
+      col = mix(col, mix(bottom, vec3(1.0, 0.72, 0.5), 0.45 * warm), haze * 0.38);
+      // зарево на стороне солнца и розово-лиловый пояс на противоположной
+      col = mix(col, col * vec3(1.14, 0.78, 0.7), warm * 0.42 * (1.0 - cloud * 0.5));
+      col += vec3(1.0, 0.38, 0.1) * (pow(s, 5.0) * 1.1 + pow(s, 1.6) * 0.18) * exp(-max(y, 0.0) * 3.0) * warm * (1.0 - cloud * 0.5);
+      float anti = pow(max(dot(d, -sd), 0.0), 2.0) * exp(-max(y, 0.0) * 4.5) * warm;
+      col += vec3(0.34, 0.2, 0.36) * anti * 0.55;
+      // солнце: диск, ореол и широкое сияние (облачность ослабляет сияние)
+      col += sunCol * (pow(s, 900.0) * 5.0 + pow(s, 140.0) * 0.55 + pow(s, 14.0) * 0.26 * (1.0 - cloud * 0.7));
+      // луна: диск и слабое сияние, только над горизонтом ночью
+      float mo = max(dot(d, -sd), 0.0), above = smoothstep(-0.02, 0.1, y);
+      col += vec3(0.88, 0.92, 1.0) * smoothstep(0.99935, 0.99965, mo) * night * above * (1.0 - cloud * 0.8);
+      col += vec3(0.3, 0.38, 0.6) * pow(mo, 90.0) * 0.3 * night * above * (1.0 - cloud * 0.6);
+      // звёзды (ярче и мельче в зените)
+      vec3 q = floor(d * 190.0);
+      float st = step(0.9987, fract(sin(dot(q, vec3(12.9898, 78.233, 37.719))) * 43758.5453)) * smoothstep(0.4, 0.85, night) * smoothstep(0.05, 0.35, y) * (1.0 - cloud);
       col += vec3(st);
       gl_FragColor = vec4(col, 1.0);
       #include <tonemapping_fragment>
@@ -288,14 +310,47 @@ for (let i = 0; i < 18; i++) {
   c.position.set((Math.random() - 0.5) * 280, 62 + Math.random() * 18, (Math.random() - 0.5) * 280);
   clouds.push(c); scene.add(c);
 }
-function updateClouds(dt) { // облака плывут; ночью тёмные
-  cloudMat.color.setRGB(0.1 + 0.9 * daylight, 0.11 + 0.89 * daylight, 0.16 + 0.84 * daylight);
+let skyWarm = 0;   // 0..1: насколько сейчас закат или рассвет (считается в цикле дня и ночи)
+function updateClouds(dt) { // облака плывут; ночью тёмные, на закате розово-оранжевые
+  cloudMat.color.setRGB((0.1 + 0.9 * daylight) * (1 - 0.04 * skyWarm), (0.11 + 0.89 * daylight) * (1 - 0.34 * skyWarm), (0.16 + 0.84 * daylight) * (1 - 0.56 * skyWarm));
   for (const c of clouds) {
     c.position.x += 1.6 * dt;
     const dx = c.position.x - camera.position.x, dz = c.position.z - camera.position.z;
     if (dx > 140) c.position.x -= 280; else if (dx < -140) c.position.x += 280;
     if (dz > 140) c.position.z -= 280; else if (dz < -140) c.position.z += 280;
   }
+}
+
+// Блик и лучи солнца (2.8.0): рисуются поверх картинки в точке, где солнце на экране; пропадают, если солнце закрыто домом, облаками или дождём
+const sunGlow = document.createElement('div'), sunRays = document.createElement('div');
+sunGlow.style.cssText = 'position:fixed;left:0;top:0;width:70vmin;height:70vmin;margin:-35vmin 0 0 -35vmin;pointer-events:none;opacity:0;mix-blend-mode:screen;background:radial-gradient(circle, rgba(255,246,220,0.95) 0%, rgba(255,214,140,0.5) 9%, rgba(255,170,80,0.16) 30%, rgba(255,150,60,0) 62%)';
+sunRays.style.cssText = 'position:fixed;left:0;top:0;width:260vmin;height:260vmin;margin:-130vmin 0 0 -130vmin;pointer-events:none;opacity:0;mix-blend-mode:screen;background:repeating-conic-gradient(from 0deg, rgba(255,228,170,0) 0deg, rgba(255,228,170,0.5) 2.2deg, rgba(255,228,170,0) 5.4deg, rgba(255,228,170,0) 8.6deg, rgba(255,228,170,0.3) 10.4deg, rgba(255,228,170,0) 13deg);-webkit-mask-image:radial-gradient(circle, #000 0%, rgba(0,0,0,0.5) 16%, transparent 56%);mask-image:radial-gradient(circle, #000 0%, rgba(0,0,0,0.5) 16%, transparent 56%)';
+document.body.appendChild(sunRays); document.body.appendChild(sunGlow);
+const _sunV = new THREE.Vector3(), _sunRay = new THREE.Raycaster(), _sunDir3 = new THREE.Vector3();
+let sunVis = 0, sunOccl = 0, sunFrame = 0;
+function updateSunFX(dt, sd) { // sd - направление на солнце (единичный вектор)
+  let target = 0, nx = 0, ny = 0;
+  const idle = !gameStarted || cutscenes.cut.active || inBasement || riding && curJet;
+  if (!idle && sd.y > -0.03 && daylight > 0.02) {
+    _sunV.copy(camera.position).addScaledVector(sd, 100).project(camera);
+    if (_sunV.z < 1) {
+      nx = _sunV.x; ny = _sunV.y;
+      if (++sunFrame % 8 === 0) { // закрыто ли солнце: один луч от камеры к солнцу по преградам (раз в 8 кадров)
+        _sunRay.set(camera.position, sd); _sunRay.far = 120;
+        sunOccl = _sunRay.intersectObjects(blockers, false).length ? 1 : 0;
+      }
+      const edge = Math.max(Math.abs(nx), Math.abs(ny));
+      const sky = clamp((sd.y + 0.03) / 0.12, 0, 1) * (1 - 0.88 * Math.min(1, WX.cloud + WX.wet)) * clamp(1.7 - edge, 0, 1);
+      target = sky * (1 - sunOccl) * daylight;
+    }
+  }
+  sunVis += (target - sunVis) * Math.min(1, dt * 5);                    // плавно появляется и гаснет
+  const on = sunVis > 0.01;
+  sunGlow.style.display = sunRays.style.display = on ? 'block' : 'none';
+  if (!on) return;
+  const x = (nx * 0.5 + 0.5) * innerWidth, y = (-ny * 0.5 + 0.5) * innerHeight, low = clamp(1 - sd.y * 2.2, 0, 1);   // у горизонта блик краснее и сильнее
+  sunGlow.style.transform = `translate(${x}px, ${y}px) scale(${1 + 0.35 * low})`; sunGlow.style.opacity = (sunVis * (0.55 + 0.35 * low)).toFixed(3);
+  sunRays.style.transform = `translate(${x}px, ${y}px) rotate(${(nx * 10).toFixed(2)}deg)`; sunRays.style.opacity = (sunVis * (0.16 + 0.2 * low)).toFixed(3);
 }
 
 // Виньетка: лёгкое затемнение углов экрана
@@ -1437,8 +1492,8 @@ function createPistol(opts) {
     black: mat(0x0d0e10, 0.9, 0.0),
     plate: mat(0x50555b, 0.7, 0.3),
     white: new THREE.MeshBasicMaterial({ color: 0xf2f2f2 }),
-    skin: mat(0xd9a67a, 0.9, 0.0),
-    sleeve: mat(0x3a4a6a, 0.95, 0.0),
+    skin: mat(0x232326, 0.85, 0.0), wrist: mat(0xc89f84, 0.9, 0.0),     // 2.7.0: перчатки без пальцев и красная куртка, как у модели выжившего
+    sleeve: mat(0x7a2a2c, 0.95, 0.0),
   };
 
   // Плоский профиль (u вперёд, v вверх) выдавливается на ширину width
@@ -1522,7 +1577,7 @@ function createPistol(opts) {
   const dir = new THREE.Vector3(.3, -.7, .65).normalize();
   const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir);
   const wrist = new THREE.Vector3(.005, -.185, .175);
-  [[.2, 0, .085, M.skin], [.8, .2, .12, M.sleeve]].forEach(([len, off, w, m]) => {
+  [[.2, 0, .085, M.wrist], [.8, .2, .12, M.sleeve]].forEach(([len, off, w, m]) => {
     const c = wrist.clone().addScaledVector(dir, off + len / 2);
     const b = box(w, w, len, m, c.x, c.y, c.z, hand);
     b.quaternion.copy(q);
@@ -1537,7 +1592,7 @@ function createPistol(opts) {
   const ldir = new THREE.Vector3(-.45, -.7, .55).normalize();
   const lq = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), ldir);
   const lwrist = new THREE.Vector3(0, -.02, .07);
-  [[.18, 0, .08, M.skin], [.8, .18, .115, M.sleeve]].forEach(([len, off, w, m]) => {
+  [[.18, 0, .08, M.wrist], [.8, .18, .115, M.sleeve]].forEach(([len, off, w, m]) => {
     const c = lwrist.clone().addScaledVector(ldir, off + len / 2);
     const b = box(w, w, len, m, c.x, c.y, c.z, lhand);
     b.quaternion.copy(lq);
@@ -1593,7 +1648,7 @@ function createShotgun(opts) {
     metal: mat(0x1f2226, 0.45, 0.6), barrel: mat(0x2a2e33, 0.4, 0.7), tube: mat(0x3a3f45, 0.5, 0.6),
     wood: mat(0x6b4423, 0.85, 0), woodD: mat(0x4e3119, 0.9, 0), black: mat(0x0b0c0d, 0.9, 0),
     pad: mat(0x1a1a1a, 0.95, 0), brass: mat(0xc9a227, 0.35, 0.8), steel: mat(0x8a8f96, 0.35, 0.8),
-    skin: mat(0xd9a67a, 0.9, 0), sleeve: mat(0x3a4a6a, 0.95, 0),
+    skin: mat(0x232326, 0.85, 0), wrist: mat(0xc89f84, 0.9, 0), sleeve: mat(0x7a2a2c, 0.95, 0),
   };
   const box = (w, h, d, m, x, y, z, parent) => {
     const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
@@ -1661,14 +1716,14 @@ function createShotgun(opts) {
   box(0.075, 0.02, 0.09, M.skin, 0, -0.09, 0.235, rightHand);
   box(0.08, 0.03, 0.06, M.skin, 0, 0.052, 0.29, rightHand);
   box(0.016, 0.016, 0.12, M.skin, 0.02, -0.062, 0.145, rightHand);  // палец на спуске
-  limb(rightHand, 0.01, -0.09, 0.31, 0.28, -0.7, 0.66, [[0.2, 0, 0.085, M.skin], [0.8, 0.2, 0.125, M.sleeve]]);
+  limb(rightHand, 0.01, -0.09, 0.31, 0.28, -0.7, 0.66, [[0.2, 0, 0.085, M.wrist], [0.8, 0.2, 0.125, M.sleeve]]);
 
   // --- Левая рука: держит цевьё, а при заряжании ходит за патронами ---
   const leftHand = new THREE.Group(); root.add(leftHand);
   box(0.085, 0.035, 0.11, M.skin, 0, -0.052, 0, leftHand);
   [-1, 1].forEach(s => box(0.02, 0.06, 0.1, M.skin, s * 0.048, -0.02, 0, leftHand));
   box(0.02, 0.02, 0.07, M.skin, -0.03, 0.032, 0, leftHand);
-  limb(leftHand, 0, -0.07, 0.07, -0.45, -0.7, 0.55, [[0.2, 0, 0.085, M.skin], [0.8, 0.2, 0.125, M.sleeve]]);
+  limb(leftHand, 0, -0.07, 0.07, -0.45, -0.7, 0.55, [[0.2, 0, 0.085, M.wrist], [0.8, 0.2, 0.125, M.sleeve]]);
   const shellCarry = makeShell(true);       // патрон в пальцах при заряжании
   shellCarry.position.set(0, -0.005, 0);
   shellCarry.visible = false;
@@ -1759,7 +1814,7 @@ function createAxe(opts) {
   const W = zBoxes(rnd, y => 0.78 + 0.22 * Math.min(1, Math.max(0, y / 0.35))); // дерево: низ темнее от грязи
   const S = zBoxes(rnd), K = zBoxes(rnd), Hn = zBoxes(rnd);                     // сталь, обмотки, кисти
   const WOOD = 0x7a5230, WOOD_D = 0x4e3119, STEEL = 0x9aa1a8, STEEL_D = 0x6c7279, STEEL_L = 0xc7ced4;
-  const SKIN = 0xd9a67a, SKIN_D = 0xc08e63, SKIN_L = 0xe7b88e, SLEEVE = 0x3a4a6a, SLEEVE_D = 0x2c3a56;
+  const SKIN = 0x232326, SKIN_D = 0x18181b, SKIN_L = 0x3a3a40, SKINW = 0xc89f84, SLEEVE = 0x7a2a2c, SLEEVE_D = 0x561d20;   // перчатка, кожа на запястье, красная куртка
 
   // рукоять: овальное сечение, лёгкий изгиб, утолщение у низа
   for (let i = 0; i < 8; i++) {
@@ -1797,7 +1852,7 @@ function createAxe(opts) {
     for (let k = 0; k < 4; k++) Hn.box(0.016, 0.014, 0.018, SKIN_L, (k - 1.5) * 0.021, y0 + 0.042, 0.054); // костяшки
     Hn.box(0.022, 0.024, 0.065, SKIN, 0.05, y0 + 0.022, 0.03, 0.5, 0, 0);                  // большой палец
     const wrist = [0, y0 - 0.03, 0.04];
-    Hn.boxM(0.085, 0.085, 0.2, SKIN, dirM([wrist[0] + dir[0] / Math.hypot(...dir) * 0.1, wrist[1] + dir[1] / Math.hypot(...dir) * 0.1, wrist[2] + dir[2] / Math.hypot(...dir) * 0.1], dir));
+    Hn.boxM(0.085, 0.085, 0.2, SKINW, dirM([wrist[0] + dir[0] / Math.hypot(...dir) * 0.1, wrist[1] + dir[1] / Math.hypot(...dir) * 0.1, wrist[2] + dir[2] / Math.hypot(...dir) * 0.1], dir));
     const n = Math.hypot(...dir), at = o => [wrist[0] + dir[0] / n * o, wrist[1] + dir[1] / n * o, wrist[2] + dir[2] / n * o];
     Hn.boxM(0.12, 0.12, 0.8, SLEEVE, dirM(at(0.2 + 0.4), dir));                           // рукав
     Hn.boxM(0.13, 0.13, 0.035, SLEEVE_D, dirM(at(0.2 + 0.018), dir));                     // манжета
@@ -1819,7 +1874,7 @@ function createAK(opts) {
   const mat = (c, r, m) => new THREE.MeshStandardMaterial({ color: c, roughness: r, metalness: m, flatShading: true });
   const M = {
     steel: mat(0x2a2d30, 0.45, 0.7), steelL: mat(0x4a5057, 0.4, 0.75), wood: mat(0x7a4a22, 0.8, 0), black: mat(0x0d0e10, 0.9, 0.1),
-    skin: mat(0xd9a67a, 0.9, 0), sleeve: mat(0x3a4a6a, 0.95, 0),
+    skin: mat(0x232326, 0.85, 0), wrist: mat(0xc89f84, 0.9, 0), sleeve: mat(0x7a2a2c, 0.95, 0),
   };
   const box = (w, h, d, m, x, y, z, parent) => { const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); b.position.set(x, y, z); (parent || root).add(b); return b; };
   const cyl = (r, len, m, x, y, z, parent, seg) => { const g = new THREE.CylinderGeometry(r, r, len, seg || 8); g.rotateX(Math.PI / 2); const c = new THREE.Mesh(g, m); c.position.set(x, y, z); (parent || root).add(c); return c; };
@@ -1865,12 +1920,12 @@ function createAK(opts) {
   box(0.07, 0.08, 0.03, M.skin, 0, -0.11, 0.075, rightHand); box(0.075, 0.09, 0.04, M.skin, 0, -0.1, 0.14, rightHand);
   box(0.022, 0.08, 0.09, M.skin, 0.04, -0.1, 0.105, rightHand); box(0.02, 0.02, 0.08, M.skin, -0.03, -0.04, 0.09, rightHand);
   box(0.014, 0.014, 0.06, M.skin, 0.0, -0.05, 0.03, rightHand);
-  limb(rightHand, 0.01, -0.15, 0.15, 0.3, -0.75, 0.6, [[0.2, 0, 0.085, M.skin], [0.8, 0.2, 0.12, M.sleeve]]);
+  limb(rightHand, 0.01, -0.15, 0.15, 0.3, -0.75, 0.6, [[0.2, 0, 0.085, M.wrist], [0.8, 0.2, 0.12, M.sleeve]]);
   const leftHand = new THREE.Group(); root.add(leftHand);
   box(0.085, 0.04, 0.12, M.skin, 0, -0.055, 0, leftHand);
   [-1, 1].forEach(s2 => box(0.02, 0.06, 0.1, M.skin, s2 * 0.048, -0.02, 0, leftHand));
   box(0.02, 0.02, 0.07, M.skin, -0.03, 0.032, 0, leftHand);
-  limb(leftHand, 0, -0.07, 0.07, -0.45, -0.7, 0.55, [[0.2, 0, 0.085, M.skin], [0.8, 0.2, 0.12, M.sleeve]]);
+  limb(leftHand, 0, -0.07, 0.07, -0.45, -0.7, 0.55, [[0.2, 0, 0.085, M.wrist], [0.8, 0.2, 0.12, M.sleeve]]);
   leftHand.position.set(0, 0, -0.33);
   if (opts.hands === false) { rightHand.visible = false; leftHand.visible = false; }
   return { root, mag, bolt, muzzle, leftHand, rightHand };
@@ -4036,7 +4091,7 @@ function spawnItem(type, x, z, stash, y) {
 // --- Предметы в руках (1.12.0): еда, вода, аптечка и канистра берутся в руку клавишами 1-5, применяются левой кнопкой мыши ---
 const handRig = new THREE.Group(); handRig.visible = false; camera.add(handRig);
 const handArm = (() => { // рука в рукаве, держит предмет
-  const g = new THREE.Group(), sleeve = new THREE.MeshStandardMaterial({ color: 0x4a5a3a, roughness: 1, flatShading: true }), skin = new THREE.MeshStandardMaterial({ color: 0xc9a584, roughness: 0.9, flatShading: true });
+  const g = new THREE.Group(), sleeve = new THREE.MeshStandardMaterial({ color: 0x7a2a2c, roughness: 1, flatShading: true }), skin = new THREE.MeshStandardMaterial({ color: 0x232326, roughness: 0.85, flatShading: true });
   const fore = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.62), sleeve); fore.position.set(0.05, -0.17, 0.4); fore.rotation.x = -0.3; g.add(fore);
   const hand = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.085, 0.12), skin); hand.position.set(0.04, -0.1, 0.06); g.add(hand);
   const thumb = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.03, 0.07), skin); thumb.position.set(-0.03, -0.06, 0.04); g.add(thumb);
@@ -5387,7 +5442,7 @@ let selfView = false, selfAv = null;
 const _selfDir = new THREE.Vector3(), _selfPos = new THREE.Vector3();
 function renderSelfView(rawDt) {
   const on = selfView && gameStarted && !riding;
-  if (!on) { if (selfAv) selfAv.g.visible = false; renderer.render(scene, camera); return; }
+  if (!on) { if (selfAv) selfAv.g.visible = false; renderFX(); return; }
   if (!selfAv) { selfAv = makeAvatar('', 0); selfAv.g.traverse(o => { if (o.isSprite) o.visible = false; }); scene.add(selfAv.g); }
   const st = ownState(), dt = Math.min(rawDt, 0.05);
   selfAv.g.visible = true; selfAv.g.position.set(st.x, st.y - 1.7, st.z); selfAv.g.rotation.y = st.yaw + Math.PI;
@@ -5397,7 +5452,7 @@ function renderSelfView(rawDt) {
   vm.forEach(o => { o.visible = false; });
   _selfPos.copy(camera.position); camera.getWorldDirection(_selfDir);
   camera.position.addScaledVector(_selfDir, -3.4); camera.position.y += 0.4;
-  renderer.render(scene, camera);
+  renderFX();
   camera.position.copy(_selfPos); vm.forEach((o, i) => { o.visible = was[i]; });
 }
 // Модель из GLB повторяет движения невидимого каркаса: темп шагов, наклон корпуса, голова, цели рук (оружие, руль)
@@ -5803,6 +5858,7 @@ addEventListener('keydown', e => {
   if (e.code === 'KeyR') startReload();
   if (e.code === 'KeyB' && !riding) buildMode = !buildMode;
   if (e.code === 'KeyC' && riding) camView = camView === 'fp' ? 'chase' : 'fp';
+  if (e.code === 'F8' && POST) { e.preventDefault(); postOn = !postOn; try { localStorage.setItem('dz_post', postOn ? '1' : '0'); } catch (err) { /* нет доступа */ } notify(postOn ? 'Эффекты картинки: вкл (F8)' : 'Эффекты картинки: выкл (F8)'); }
   if (e.code === 'KeyT' && gameStarted && !riding) { selfView = !selfView; notify(selfView ? 'Вид со стороны (T - вернуться)' : 'Вид от первого лица'); }   // посмотреть на своего персонажа
   if (buildMode) {
     if (e.code >= 'Digit1' && e.code <= ('Digit' + pieceKeys.length)) selPiece = pieceKeys[+e.code.slice(5) - 1];
@@ -6436,11 +6492,14 @@ function loop() {
   skyMat.uniforms.sunDir.value.set(Math.cos(ang) * 40, Math.sin(ang) * 40, 12).normalize();
   skyMat.uniforms.sunCol.value.setRGB(1.0, 0.85 - warm * 0.25, 0.6 - warm * 0.3).multiplyScalar(daylight);
   skyMat.uniforms.night.value = 1 - daylight;
+  skyMat.uniforms.warm.value = warm; skyMat.uniforms.cloud.value = Math.min(1, WX.cloud + WX.wet); skyWarm = warm;
   sky.position.copy(camera.position);
-  scene.background.copy(skyBot); scene.fog.color.copy(skyBot);
+  scene.background.copy(skyBot); scene.fog.color.copy(skyBot).lerp(FOG_WARM, warm * 0.3 * daylight);   // 2.8.0: на закате туман теплеет
   scene.fog.near = 12; scene.fog.far = (55 + 70 * daylight) * SETTINGS.fog;
-  hemi.color.copy(skyTop).lerp(WHITE, 0.45); hemi.groundColor.setRGB(0.24, 0.27, 0.2);
-  sun.color.setRGB(1, 0.94 - warm * 0.3, 0.84 - warm * 0.5);
+  hemi.color.copy(skyTop).lerp(WHITE, 0.45 - 0.1 * warm); hemi.groundColor.setRGB(0.24 + 0.14 * warm, 0.27 + 0.02 * warm, 0.2 - 0.04 * warm);
+  sun.color.setRGB(1, 0.94 - warm * 0.34, 0.84 - warm * 0.6);
+  if (warm > 0) sun.intensity *= 1 + 0.15 * warm;     // низкое солнце светит насыщеннее: тени и стены на закате контрастнее
+  updateSunFX(dt, _sunDirV.set(Math.cos(ang) * 40, Math.sin(ang) * 40, 12).normalize());
   if (inBasement && curW) { // подвал: темно, светят только лампа и фонарик
     hemi.intensity = 0.3; sun.intensity = 0;
     scene.background.setRGB(0.01, 0.01, 0.012); scene.fog.color.setRGB(0.01, 0.01, 0.012); scene.fog.near = 3; scene.fog.far = 28;
