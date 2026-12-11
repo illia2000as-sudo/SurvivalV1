@@ -5210,36 +5210,45 @@ mpHud.style.cssText = 'position:fixed;top:10px;right:10px;color:#fff;font:15px m
 document.body.appendChild(mpHud);
 
 // --- Оружие в руках других игроков: упрощённые модели (ствол смотрит в +Z, начало координат у рукояти) ---
+const GUN_MAT = Object.fromEntries([['steel', 0x34393f, 0.75, 0.38], ['dark', 0x15171a, 0.5, 0.55], ['wood', 0x8a5128, 0.05, 0.6], ['brass', 0xc9a227, 0.8, 0.35]].map(([k, color, metalness, roughness]) => {
+  const m = new THREE.MeshStandardMaterial({ color, metalness, roughness }); m.userData.shared = true; return [k, m];
+}));
 function buildWorldGun(kind) {
   if (kind === 'rifle') return WM.createRifle({ world: true, hands: false }).root; // модель из models/weapons.js: ствол в +Z, начало в центре рукояти
-  const B = zBoxes(mulberry(7 + kind.length));
-  const STEEL = 0x2a2d30, STEEL_L = 0x4a5057, WOOD = 0x7a4a22, WOOD_D = 0x4e3119, BLACK = 0x0d0e10, FRAME = 0x26292d;
-  let gy = 0.06, gz = 0.04; // смещение: центр рукояти попадает в начало координат
+  const g = new THREE.Group();
+  const add = (geo, mat) => { const m = new THREE.Mesh(geo, GUN_MAT[mat]); m.castShadow = true; g.add(m); return m; };
+  const side = (mat, th, pts) => { // деталь по боковому силуэту [z, y] с фаской
+    const sh = new THREE.Shape(pts.map(p => new THREE.Vector2(p[0], p[1])));
+    const geo = new THREE.ExtrudeGeometry(sh, { depth: th - 0.008, bevelThickness: 0.004, bevelSize: 0.004, bevelOffset: -0.004, bevelSegments: 1 });
+    geo.rotateY(-Math.PI / 2); geo.translate((th - 0.008) / 2, 0, 0); add(geo, mat);
+  };
+  const tube = (mat, r, z0, z1, y) => { const geo = new THREE.CylinderGeometry(r, r, z1 - z0, 12); geo.rotateX(Math.PI / 2); geo.translate(0, y, (z0 + z1) / 2); add(geo, mat); };
+  const guard = (z) => { const geo = new THREE.TorusGeometry(0.03, 0.006, 6, 14, Math.PI); geo.rotateZ(Math.PI); geo.rotateY(Math.PI / 2); geo.translate(0, 0.01, z); add(geo, 'dark'); };
   if (kind === 'pistol') {
-    gz = 0.01; gy = 0.06;
-    B.box(0.03, 0.04, 0.21, 0x2d3136, 0, 0.045, 0.07); B.box(0.032, 0.044, 0.03, STEEL_L, 0, 0.045, -0.02);       // затвор
-    B.box(0.014, 0.014, 0.03, BLACK, 0, 0.04, 0.19); B.box(0.008, 0.014, 0.01, 0xf2f2f2, 0, 0.072, 0.165); B.box(0.018, 0.012, 0.01, BLACK, 0, 0.072, -0.03); // дуло, мушка, целик
-    B.box(0.03, 0.032, 0.18, FRAME, 0, 0.008, 0.07);                                                               // рама
-    B.box(0.032, 0.12, 0.05, 0x5a3a20, 0, -0.06, -0.01, -0.2); B.box(0.032, 0.012, 0.056, BLACK, 0, -0.122, -0.035); // рукоять, дно магазина
-    B.box(0.008, 0.012, 0.05, FRAME, 0, -0.022, 0.06); B.box(0.008, 0.022, 0.008, STEEL_L, 0, -0.012, 0.05);        // скоба и курок
+    side('steel', 0.042, [[-0.04, 0.065], [0.18, 0.065], [0.19, 0.08], [0.19, 0.12], [-0.04, 0.12]]);              // затвор
+    side('dark', 0.038, [[-0.045, 0.03], [0.16, 0.035], [0.17, 0.066], [-0.045, 0.066]]);                          // рама
+    side('dark', 0.046, [[-0.05, -0.07], [0.012, -0.065], [0.035, 0.04], [-0.035, 0.05]]);                         // рукоять
+    tube('dark', 0.011, 0.18, 0.2, 0.1); guard(0.055);
+    side('brass', 0.008, [[0.165, 0.12], [0.18, 0.12], [0.175, 0.133]]); side('dark', 0.026, [[-0.035, 0.12], [-0.015, 0.12], [-0.02, 0.135], [-0.035, 0.135]]);
   } else if (kind === 'shotgun') {
-    B.box(0.05, 0.085, 0.28, 0x1f2226, 0, 0.03, 0.12); B.box(0.004, 0.03, 0.08, BLACK, 0.026, 0.035, 0.1);        // ствольная коробка, окно выброса
-    B.box(0.034, 0.034, 0.6, STEEL, 0, 0.058, 0.56); B.box(0.03, 0.03, 0.46, STEEL_L, 0, 0.012, 0.5);              // ствол, трубка магазина
-    B.box(0.052, 0.05, 0.22, WOOD, 0, 0.002, 0.46); B.box(0.04, 0.04, 0.025, BLACK, 0, 0.058, 0.87); B.box(0.008, 0.012, 0.008, 0xc9a227, 0, 0.082, 0.86); // цевьё, дульный срез, мушка
-    B.box(0.04, 0.1, 0.05, WOOD_D, 0, -0.06, -0.04, -0.3); B.box(0.045, 0.11, 0.34, WOOD, 0, 0.0, -0.27, 0.1);       // рукоять, приклад
-    B.box(0.048, 0.13, 0.025, BLACK, 0, -0.015, -0.45); B.box(0.008, 0.012, 0.07, STEEL, 0, -0.025, 0.06);          // затылок приклада, скоба
+    side('steel', 0.06, [[-0.03, 0.03], [0.24, 0.045], [0.25, 0.13], [0.02, 0.135], [-0.03, 0.11]]);               // коробка
+    tube('steel', 0.021, 0.24, 0.9, 0.118); tube('dark', 0.019, 0.24, 0.76, 0.072); tube('dark', 0.025, 0.87, 0.91, 0.118);
+    tube('wood', 0.037, 0.33, 0.55, 0.072); for (let z = 0.36; z < 0.53; z += 0.04) tube('dark', 0.039, z, z + 0.008, 0.072);   // цевьё с насечкой
+    side('wood', 0.05, [[-0.42, -0.07], [-0.4, 0.075], [-0.1, 0.1], [0, 0.11], [0.015, 0.035], [-0.035, -0.045], [-0.085, -0.035], [-0.1, 0.025]]); // приклад с рукоятью
+    side('dark', 0.056, [[-0.445, -0.072], [-0.42, -0.07], [-0.4, 0.075], [-0.425, 0.078]]);
+    side('brass', 0.01, [[0.86, 0.138], [0.875, 0.138], [0.868, 0.155]]); guard(0.06);
   } else { // ak
-    B.box(0.05, 0.075, 0.34, STEEL, 0, 0.03, 0.12); B.box(0.046, 0.02, 0.3, STEEL_L, 0, 0.078, 0.14); B.box(0.03, 0.018, 0.07, STEEL, 0, 0.092, 0.24); // коробка, крышка, целик
-    B.box(0.058, 0.055, 0.26, WOOD, 0, 0.012, 0.4); B.box(0.052, 0.032, 0.26, WOOD, 0, 0.06, 0.4);                  // цевьё
-    B.box(0.024, 0.024, 0.3, STEEL, 0, 0.04, 0.68); B.box(0.022, 0.022, 0.28, STEEL_L, 0, 0.082, 0.52);            // ствол, газовая трубка
-    B.box(0.022, 0.05, 0.03, STEEL, 0, 0.075, 0.82); B.box(0.032, 0.032, 0.05, BLACK, 0, 0.04, 0.85);               // мушка, дульный тормоз
-    B.box(0.04, 0.12, 0.075, STEEL, 0, -0.07, 0.13, 0.05); B.box(0.04, 0.12, 0.075, STEEL, 0, -0.18, 0.17, 0.3);    // магазин-«банан»
-    B.box(0.042, 0.008, 0.077, STEEL_L, 0, -0.07, 0.13, 0.05);
-    B.box(0.04, 0.1, 0.05, WOOD, 0, -0.06, -0.04, -0.35); B.box(0.045, 0.12, 0.38, WOOD, 0, 0.0, -0.33, 0.1);        // рукоять, приклад
-    B.box(0.05, 0.13, 0.015, BLACK, 0, -0.01, -0.53); B.box(0.008, 0.012, 0.06, STEEL, 0, -0.02, 0.07);            // затылок, скоба
+    side('steel', 0.056, [[-0.06, 0.035], [0.27, 0.045], [0.27, 0.115], [-0.06, 0.11]]);                            // коробка
+    side('dark', 0.048, [[-0.05, 0.11], [0.25, 0.115], [0.22, 0.14], [0.0, 0.14]]);                                  // крышка
+    side('wood', 0.066, [[0.27, 0.035], [0.5, 0.05], [0.5, 0.095], [0.27, 0.095]]);                                  // цевьё
+    tube('wood', 0.022, 0.28, 0.47, 0.123); tube('steel', 0.014, 0.47, 0.66, 0.123);
+    tube('steel', 0.017, 0.5, 0.85, 0.095); tube('dark', 0.023, 0.84, 0.9, 0.095);
+    side('steel', 0.018, [[0.64, 0.095], [0.68, 0.095], [0.675, 0.16], [0.66, 0.16]]);                               // мушка
+    side('dark', 0.04, [[0.1, 0.045], [0.18, 0.045], [0.2, -0.04], [0.25, -0.13], [0.31, -0.18], [0.27, -0.23], [0.19, -0.17], [0.13, -0.06]]); // магазин
+    side('wood', 0.045, [[-0.05, -0.07], [-0.005, -0.065], [0.035, 0.04], [-0.025, 0.045]]);                         // рукоять
+    side('wood', 0.048, [[-0.44, -0.075], [-0.43, 0.065], [-0.06, 0.105], [-0.06, 0.04], [-0.14, 0.025]]);           // приклад
+    side('dark', 0.054, [[-0.46, -0.078], [-0.44, -0.075], [-0.43, 0.065], [-0.45, 0.067]]); guard(0.065);
   }
-  const g = new THREE.Group(), m = B.mesh(weaponMixMat);
-  m.position.set(0, gy, gz); g.add(m);
   return g;
 }
 // --- Выжившие (аватары других игроков) ---
@@ -5506,12 +5515,24 @@ function renderSelfView(rawDt) {
 function updateGlbAvatar(av, p, dt) {
   const P = av.parts, up = P.upper, s = av.s, dead = p.hp <= 0, seated = !dead && (p.w === 'bike' || p.w === 'car');
   av.g.updateMatrixWorld(true);
-  const ik = {};
-  for (const [k, arm] of [['R', P.armL], ['L', P.armR]]) { // armL каркаса - правая рука аватара (в ней оружие), armR - левая
+  const ik = {}, H = WEAPON_HOLD[p.w], holder = H && !dead ? av.holders[p.w] : null;
+  for (const [k, arm] of holder ? [] : [['R', P.armL], ['L', P.armR]]) { // armL каркаса - правая рука аватара (в ней оружие), armR - левая
     if (!arm.ikT || dead) continue;
     ik[k] = { t: up.localToWorld(new THREE.Vector3(arm.ikT[0], arm.ikT[1], arm.ikT[2])), p: new THREE.Vector3(arm.ikPole[0], arm.ikPole[1], arm.ikPole[2]).transformDirection(up.matrixWorld) };
   }
   GL.updateSurvivor(av.gm, dt, { G: s.gait, R: s.run, phase: s.phase, dead, seated, lean: { x: up.rotation.x, y: up.rotation.y }, pitch: p.pt || 0, head: { x: P.head.rotation.x, y: P.head.rotation.y }, ik });
+  if (!holder) { GL.relaxHand(av.gm, 'Right'); GL.relaxHand(av.gm, 'Left'); return; }
+  // Оружие в руках: ладонь (а не запястье) ложится на рукоять, пальцы сжаты. Направления заданы в системе оружия.
+  holder.updateWorldMatrix(true, false);
+  const dir = (x, y, z) => new THREE.Vector3(x, y, z).transformDirection(holder.matrixWorld);
+  const grip = new THREE.Vector3().setFromMatrixPosition(holder.matrixWorld), pole = (v) => new THREE.Vector3(...v).transformDirection(up.matrixWorld);
+  const palm = GL.gripHand(av.gm, 'Right', grip, H.gun ? dir(0.1, -0.2, 1) : dir(0, 0, -1), H.gun ? dir(1, 0, 0) : dir(-1, 0, 0), pole(IK_POLE_R));
+  holder.position.copy(up.worldToLocal(palm));          // если рука не дотянулась, оружие всё равно остаётся в ладони
+  holder.updateWorldMatrix(false, true);
+  if (H.gun || s.swingT >= 0) {
+    const sup = holder.localToWorld(new THREE.Vector3(...H.sup)), one = p.w === 'pistol';
+    GL.gripHand(av.gm, 'Left', sup, !H.gun ? dir(0, 0, -1) : one ? dir(-0.2, -0.2, 1) : dir(-0.85, 0, 0.5), !H.gun ? dir(1, 0, 0) : one ? dir(-1, 0, 0) : dir(0, 1, 0), pole(IK_POLE_L));
+  } else GL.relaxHand(av.gm, 'Left');
 }
 // Мягкая тень под ногами: персонаж не «парит» над землёй
 const blobTex = (() => {
@@ -6533,6 +6554,19 @@ function updateJetCamera(dt) {
 }
 function jetHud() { const J = curJet; return `Истребитель: ${Math.round(J.speed * 3.6)} км/ч   Высота: ${Math.round(J.alt)} м   Тяга: ${Math.round(J.thr * 100)}%${J.ab ? ' ФОРСАЖ' : ''}   [ЛКМ] пушка  [F] ракеты  [Shift] форсаж  [Space] тормоз  [C] вид  [E] выйти`; }
 function jetPrompt() { if (!riding && jet && gameStarted && Math.hypot(jet.pos.x - camera.position.x, jet.pos.z - camera.position.z) < 7 && promptEl.style.display === 'none') { promptEl.textContent = '[E] Сесть в истребитель'; promptEl.style.display = 'block'; } }
+// --- Шум: на выстрелы и взрывы зомби идут издалека. Считает одиночная игра или хозяин комнаты ---
+const NOISE = { pistol: 55, ak: 75, shotgun: 90, rifle: 100, rpg: 130 };
+let heardShots = 0;
+function makeNoise(x, z, r) {
+  let n = 0;
+  for (const zb of zombies) if (Math.hypot(zb.mesh.position.x - x, zb.mesh.position.z - z) < r) { zb.heard = { x: x + (Math.random() - 0.5) * 6, z: z + (Math.random() - 0.5) * 6, t: 45 }; n++; }
+  return n;
+}
+function updateNoise() {
+  if (shotCount > heardShots) { const n = makeNoise(camera.position.x, camera.position.z, NOISE[weapon] || 0); if (n && noticeT <= 0) notify('Шум! Услышали зомби: ' + n); }
+  heardShots = shotCount;
+  net.players.forEach(p => { if (p.heardSc !== undefined && p.sc > p.heardSc) makeNoise(p.x, p.z, NOISE[p.w] || 0); p.heardSc = p.sc || 0; });
+}
 function loop() {
   const rawDt = clock.getDelta();
   const dt = ((menuOpen && !net.active) || sleeping || (freeCam && !net.active) || !gameStarted || cutscenes.cut.active) ? 0 : Math.min(rawDt, 0.1); // в меню и во сне игра на паузе
@@ -6903,6 +6937,7 @@ function loop() {
   // Зомби
   updateCorpses(dt);
   updateWater(dt); updateWild(dt); updateCity(dt);
+  if (net.role !== 'client') updateNoise();
   for (let i = zombies.length - 1; i >= 0; i--) {
     const z = zombies[i];
     if (net.role === 'client') { clientZombie(z, dt); continue; } // у клиента зомби двигает хозяин комнаты
@@ -6916,7 +6951,13 @@ function loop() {
     const to = new THREE.Vector3(tgt.x - z.mesh.position.x, 0, tgt.z - z.mesh.position.z);
     const dist = to.length();
     const sc = z.cfg.sx;
-    const chase = dist < (z.horde ? 140 : 35) && dist > 1.2 * sc; // орда чует игрока издалека
+    const sensed = dist < (z.horde ? 140 : 35); // орда чует игрока издалека
+    let chase = sensed && dist > 1.2 * sc;
+    if (sensed) z.heard = null;
+    else if (z.heard) { // идёт на звук, пока не дойдёт или не забудет
+      z.heard.t -= dt; to.set(z.heard.x - z.mesh.position.x, 0, z.heard.z - z.mesh.position.z);
+      if (z.heard.t <= 0 || to.length() < 2) z.heard = null; else chase = true;
+    }
     z.mv = chase ? 1 : 0;
     if (chase) {
       to.normalize();

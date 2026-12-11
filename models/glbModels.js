@@ -121,6 +121,29 @@ export function updateSurvivor(gm, dt, st) {
   }
 }
 
+// ---------------- Хват: ладонь на оружии, пальцы согнуты ----------------
+// В скелете у кисти +Y идёт вдоль пальцев, +Z смотрит из ладони.
+const _hx = new V3(), _hy = new V3(), _hz = new V3(), _hm = new THREE.Matrix4(), _hq = new Q4(), _cq = new Q4();
+function curlFingers(gm, side, k) {
+  const key = side + 'Hand';
+  gm.fingers = gm.fingers || {};
+  if (!gm.fingers[key]) gm.fingers[key] = gm.bones[key].children.flatMap(f => { const list = []; f.traverse(o => { if (o.isBone) list.push({ o, rest: o.quaternion.clone(), thumb: /Thumb/.test(f.name) }); }); return list; });
+  for (const f of gm.fingers[key]) f.o.quaternion.copy(f.rest).multiply(_cq.setFromAxisAngle(AX, k * (f.thumb ? 0.3 : 0.85)));
+}
+export function relaxHand(gm, side) { curlFingers(gm, side, 0.2); }
+// palm: точка на оружии, f: куда смотрят пальцы, n: куда смотрит ладонь (всё в мировых координатах). Возвращает, где ладонь оказалась.
+export function gripHand(gm, side, palm, f, n, pole) {
+  const b = gm.bones, hand = b[side + 'Hand'];
+  _hy.copy(f).normalize(); _hz.copy(n).addScaledVector(_hy, -n.dot(_hy)).normalize(); _hx.crossVectors(_hy, _hz);
+  const off = _hy.clone().multiplyScalar(0.085).addScaledVector(_hz, 0.035);
+  ikArm(b[side + 'Arm'], b[side + 'ForeArm'], hand, palm.clone().sub(off), pole);
+  _hq.setFromRotationMatrix(_hm.makeBasis(_hx, _hy, _hz));
+  hand.quaternion.copy(hand.parent.getWorldQuaternion(_cq).invert().multiply(_hq));
+  curlFingers(gm, side, 1);
+  hand.updateMatrixWorld(true);
+  return new V3().setFromMatrixPosition(hand.matrixWorld).add(off);
+}
+
 // Водитель джипа (виден в виде сзади): сидит, руки на руле. Строится один раз; координаты в системе кузова джипа.
 function createSeatedDriver(S) {
   const gm = createSurvivor(S, 1), holder = new THREE.Group();
