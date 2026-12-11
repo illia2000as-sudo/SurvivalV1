@@ -4615,6 +4615,7 @@ function useGenerator(b) { // E: долить канистру, если она 
 const _tFrom = new THREE.Vector3(), _tDir = new THREE.Vector3();
 function updatePower(dt) {
   for (const b of built) {
+    if (!ELECTRIC.includes(b.type)) continue; // стены, двери, мебель и прочее не электрика
     if (b.type === 'generator') {
       if (b.on) {
         b.fuel = Math.max(0, b.fuel - 0.15 * dt); if (b.fuel <= 0) { b.on = false; notify('В генераторе кончился бензин'); }
