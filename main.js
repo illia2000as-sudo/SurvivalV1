@@ -1409,6 +1409,20 @@ function makeIcons() {
   return out;
 }
 const ICONS = makeIcons();
+for (const [k, d] of Object.entries({ // значки электрики
+  generator: '<rect x="4" y="10" width="24" height="16" fill="#c9862a"/><path d="M18 11l-7 9h5l-2 6 8-9h-5z" fill="#fff"/>',
+  lamp: '<rect x="15" y="12" width="3" height="18" fill="#889"/><circle cx="16" cy="9" r="7" fill="#ffe27a"/>',
+  turret: '<rect x="14" y="18" width="4" height="12" fill="#889"/><rect x="6" y="8" width="14" height="11" fill="#6a7a40"/><rect x="20" y="11" width="10" height="4" fill="#ddd"/>',
+  solar: '<path d="M6 8h22l-4 16H2z" fill="#2a5ab0"/><path d="M5 16h21M15 8l-4 16" stroke="#cde"/>',
+  flood: '<rect x="4" y="6" width="14" height="12" fill="#eee"/><path d="M18 8l12-4v18l-12-6z" fill="#ffe27a"/><rect x="9" y="18" width="3" height="12" fill="#889"/>',
+  trap: '<rect x="3" y="20" width="26" height="7" fill="#667"/><path d="M18 3l-8 11h6l-3 8 10-12h-6z" fill="#6cf"/>',
+  siren: '<path d="M8 20a8 10 0 0116 0z" fill="#d33"/><rect x="6" y="21" width="20" height="5" fill="#889"/>',
+  pump: '<path d="M16 3c6 9 9 13 9 18a9 9 0 01-18 0c0-5 3-9 9-18z" fill="#4ab0e8"/>',
+  med: '<rect x="4" y="4" width="24" height="24" fill="#eee"/><path d="M13 8h6v5h5v6h-5v5h-6v-5H8v-6h5z" fill="#c22"/>',
+  table: '<rect x="3" y="10" width="26" height="5" fill="#a07840"/><path d="M6 15v13M26 15v13" stroke="#a07840" stroke-width="3"/>',
+  shelf: '<path d="M6 3v27M26 3v27M6 8h20M6 17h20M6 26h20" stroke="#a07840" stroke-width="3"/>',
+  sofa: '<rect x="4" y="9" width="24" height="10" fill="#6a8a50"/><rect x="2" y="17" width="28" height="9" fill="#55684a"/>',
+})) ICONS[k] = 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32">${d}</svg>`);
 
 function countOf(type) {
   let n = 0;
@@ -3890,7 +3904,7 @@ function updatePrompt() {
       if (cs > best) { best = cs; lookedPump = p; lookedCar = null; lookedPortal = null; lookedBike = false; lookedBench = null; lookedCase = null; lookedPile = null; }
     }
     for (const b of built) { // двери, ворота и кровати
-      if (b.type !== 'door' && b.type !== 'gate' && b.type !== 'bed') continue;
+      if (!['door', 'gate', 'bed', 'rollup', 'generator', 'siren', 'pump'].includes(b.type)) continue;
       _to.set(b.mesh.position.x - camera.position.x, b.mesh.position.y - camera.position.y, b.mesh.position.z - camera.position.z);
       if (_to.length() > 4.2) continue;
       const cs = _to.normalize().dot(_fwd);
@@ -3932,7 +3946,7 @@ function updatePrompt() {
     promptEl.textContent = drive === 'car' ? '[E] Выйти из джипа' : drive === 'jet' ? '[E] Выйти из истребителя (на земле)' : '[E] Слезть с мотоцикла';
     promptEl.style.display = 'block';
   } else if (lookedBuilt) {
-    promptEl.textContent = lookedBuilt.type === 'bed' ? '[E] Кровать: сохранить игру или лечь спать' : lookedBuilt.type === 'gate' ? (lookedBuilt.open ? '[E] Закрыть ворота' : '[E] Открыть ворота') : (lookedBuilt.open ? '[E] Закрыть дверь' : '[E] Открыть дверь');
+    promptEl.textContent = ELECTRIC.includes(lookedBuilt.type) ? elecPrompt(lookedBuilt) : lookedBuilt.type === 'bed' ? '[E] Кровать: сохранить игру или лечь спать' : lookedBuilt.type === 'gate' ? (lookedBuilt.open ? '[E] Закрыть ворота' : '[E] Открыть ворота') : (lookedBuilt.open ? '[E] Закрыть дверь' : '[E] Открыть дверь');
     promptEl.style.display = 'block';
   } else if (lookedCar) {
     promptEl.textContent = `[E] Сесть в джип (бензин ${Math.ceil(lookedCar.fuel)}%)`;
@@ -3979,7 +3993,7 @@ function interact() {
   if (lookedAmmo) return pickAmmo(lookedAmmo);
   if (lookedCar) return mountCar(lookedCar);
   if (lookedPump) return usePump(lookedPump);
-  if (lookedBuilt) return lookedBuilt.type === 'bed' ? openBedMenu(lookedBuilt) : toggleDoor(lookedBuilt);
+  if (lookedBuilt) return ELECTRIC.includes(lookedBuilt.type) ? useElectric(lookedBuilt) : lookedBuilt.type === 'bed' ? openBedMenu(lookedBuilt) : toggleDoor(lookedBuilt);
   if (lookedPortal) return useBasementPortal(lookedPortal);
   if (lookedBike) return mountBike();
   if (lookedBench) { menuTab = 'bench'; return toggleMenu(true); }
@@ -4282,9 +4296,24 @@ const pieces = {
   fire: { name: 'Костёр', cost: 5, color: 0xff7a2a },
   bench: { name: 'Верстак', cost: 6, color: 0x8b6b3e },
   bed: { name: 'Кровать', cost: 6, color: 0x8b6b3e },
+  generator: { name: 'Генератор', cost: 8, color: 0xc9862a },
+  lamp: { name: 'Лампа', cost: 3, color: 0xfff0b0 },
+  turret: { name: 'Турель', cost: 10, color: 0x4a5057 },
+  solar: { name: 'Солн. панель', cost: 6, color: 0x2a4a8a },
+  flood: { name: 'Прожектор', cost: 5, color: 0xdddddd },
+  trap: { name: 'Электроловушка', cost: 6, color: 0x4aa0ff },
+  siren: { name: 'Сирена', cost: 5, color: 0xcc3322 },
+  pump: { name: 'Насос воды', cost: 7, color: 0x3a7aaa },
+  med: { name: 'Медстанция', cost: 8, color: 0xeeeeee },
+  table: { name: 'Стол', cost: 3, color: 0x8b6b3e },
+  shelf: { name: 'Стеллаж', cost: 4, color: 0x6b4f2e },
+  sofa: { name: 'Диван', cost: 5, color: 0x5a6a4a },
 };
-const pieceKeys = ['wall', 'door', 'gate', 'roof', 'stairs', 'fire', 'bed']; // верстак убран из меню (старые в сохранениях остаются)
-const PIECE_DESC = { wall: 'Бревенчатая стена 2 x 3 м', door: 'Открывается на E', gate: 'Двойные ворота шириной 4 м', roof: 'Крыша или пол второго этажа', stairs: 'Подъём на второй этаж', fire: 'Свет, тепло, лечит рядом', bed: 'Сон с 19:30 до 05:30' };
+const pieceKeys = ['wall', 'door', 'gate', 'roof', 'stairs', 'fire', 'bed', 'generator', 'lamp', 'turret', 'solar', 'flood', 'trap', 'siren', 'pump', 'med', 'table', 'shelf', 'sofa']; // верстак убран из меню (старые в сохранениях остаются)
+const ELECTRIC = pieceKeys.slice(7, 16), PAGES = [pieceKeys.slice(0, 7), ELECTRIC, pieceKeys.slice(16)], PAGE_NAMES = ['Стены', 'Электрика', 'Мебель']; // X переключает страницы
+const pageOf = k => PAGES.find(p => p.includes(k)) || PAGES[0];
+const nextPage = k => (PAGES.indexOf(pageOf(k)) + 1) % PAGES.length;
+const PIECE_DESC = { wall: 'Бревенчатая стена 2 x 3 м', door: 'Открывается на E', gate: 'Двойные ворота шириной 4 м', roof: 'Крыша или пол второго этажа', stairs: 'Подъём на второй этаж', fire: 'Свет, тепло, лечит рядом', bed: 'Сон с 19:30 до 05:30', generator: 'Питает всё в 15 м. Заправка и пуск на E', lamp: 'Светит от генератора', turret: 'Стреляет по зомби, нужно питание', solar: 'Бесплатное питание с 6:00 до 19:00', flood: 'Яркий луч в сторону поворота', trap: 'Бьёт током зомби, наступивших на неё', siren: 'E: воет и уводит зомби к себе', pump: 'Копит бутылки воды', med: 'Лечит рядом', table: 'Мебель', shelf: 'Мебель', sofa: 'Мебель' };
 const woodTex = (() => { // доски: волокна, сучки, шероховатость (бесшовная)
   const S = 128, c = document.createElement('canvas'); c.width = c.height = S;
   const x = c.getContext('2d'), id = x.createImageData(S, S);
@@ -4363,6 +4392,16 @@ function pieceGeometry(type, r) {
   if (type === 'stairs') return a === 0 ? [1.8, 3.2, 4, 1.6] : [4, 3.2, 1.8, 1.6];
   if (type === 'bench') return a === 0 ? [1.6, 0.9, 0.7, 0.45] : [0.7, 0.9, 1.6, 0.45];
   if (type === 'bed') return a === 0 ? [1.0, 0.5, 2.0, 0.25] : [2.0, 0.5, 1.0, 0.25];
+  if (type === 'generator') return a === 0 ? [1.2, 0.9, 0.8, 0.45] : [0.8, 0.9, 1.2, 0.45];
+  if (type === 'lamp') return [0.4, 2.5, 0.4, 1.25];
+  if (type === 'turret') return [0.8, 1.4, 0.8, 0.7];
+  if (type === 'table') return [1.4, 0.8, 0.8, 0.4];
+  if (type === 'shelf') return r % 2 ? [0.5, 1.8, 1.4, 0.9] : [1.4, 1.8, 0.5, 0.9];
+  if (type === 'sofa') return r % 2 ? [0.8, 0.9, 1.8, 0.45] : [1.8, 0.9, 0.8, 0.45];
+  if (type === 'trap') return [1.8, 0.16, 1.8, 0.08];
+  if (type === 'solar') return [1.4, 1.1, 1.4, 0.55];
+  if (type === 'flood' || type === 'siren') return [0.6, 2.8, 0.6, 1.4];
+  if (type === 'pump' || type === 'med') return [0.8, 1.2, 0.8, 0.6];
   return [0.8, 0.4, 0.8, 0.2];
 }
 
@@ -4389,19 +4428,21 @@ function aabbSeg(x, z, a, lo, hi, thick) { // отрезок стены вдол
 
 function placePieceAt(type, rotv, x, z, free) {
   if (health <= 0) return null;
-  if (!free && (Math.abs(x) > FLAT_HALF - 2 || Math.abs(z) > FLAT_HALF - 2)) return notify('На холмах строить нельзя');
+  if (!free && !inBasement && (Math.abs(x) > FLAT_HALF - 2 || Math.abs(z) > FLAT_HALF - 2)) return notify('На холмах строить нельзя');
   const p = pieces[type];
   const [w, h, d, y] = pieceGeometry(type, rotv);
   const a = rotv % 2;
-  const usesRot = ['wall', 'door', 'gate', 'bench', 'bed'].includes(type);
+  const usesRot = ['wall', 'door', 'gate', 'bench', 'bed', 'generator', 'shelf', 'sofa'].includes(type);
   const key = `${type}:${type === 'stairs' ? rotv : usesRot ? a : 0}:${x}:${z}`;
   if (built.some(b => b.key === key)) return notify('Тут уже занято');
   if (!free && !adm('freeBuild') && countOf('wood') < p.cost) return notify(`Нужно дерева: ${p.cost}`);
   if (!free && type === 'fire' && built.filter(b => b.type === 'fire').length >= MAX_FIRES) return notify('Костров не больше 4');
   if (!free && type === 'bench' && built.filter(b => b.type === 'bench').length >= MAX_BENCHES) return notify('Верстаков не больше 2');
+  const cap = { generator: 2, lamp: 6, turret: 3, solar: 4, flood: 3, trap: 8, siren: 2, pump: 2, med: 1 }[type];
+  if (!free && cap && built.filter(b => b.type === type).length >= cap) return notify(`${p.name}: не больше ${cap}`);
   if (!free && !adm('freeBuild')) takeItem('wood', p.cost);
 
-  const invisible = ['fire', 'bench', 'door', 'gate', 'bed', 'stairs', 'wall', 'roof'].includes(type); // у них своя модель, а коробка нужна для прицела (V)
+  const invisible = ['fire', 'bench', 'door', 'gate', 'bed', 'stairs', 'wall', 'roof'].includes(type) || ELECTRIC.includes(type) || PAGES[2].includes(type); // у них своя модель, а коробка нужна для прицела (V)
   const mat = invisible
     ? new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
     : new THREE.MeshStandardMaterial({ color: p.color });
@@ -4469,6 +4510,19 @@ function placePieceAt(type, rotv, x, z, free) {
       const fl = Object.assign({ y: top }, box2); floors.push(fl); b.floorEntries.push(fl);
     }
   }
+  if (ELECTRIC.includes(type)) {
+    makeElectric(b, type); b.vis.position.set(x, 0, z); b.vis.rotation.y = type === 'flood' ? rotv * Math.PI / 2 : type === 'generator' && a ? Math.PI / 2 : 0; scene.add(b.vis);
+    b.collider = { minX: x - w / 2, maxX: x + w / 2, minZ: z - d / 2, maxZ: z + d / 2, top: h }; if (type !== 'trap') colliders.push(b.collider);
+  }
+  if (PAGES[2].includes(type)) {
+    const g = b.vis = new THREE.Group(), wood = std(0x7a5c34, 0.9), cloth = std(0x55684a, 1);
+    const add = (bw, bh, bd, m, bx, by, bz) => { const o = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bd), m); o.position.set(bx, by, bz); o.castShadow = o.receiveShadow = true; g.add(o); };
+    if (type === 'table') { add(1.4, 0.08, 0.8, wood, 0, 0.76, 0); [-0.62, 0.62].forEach(px => [-0.32, 0.32].forEach(pz => add(0.08, 0.72, 0.08, wood, px, 0.36, pz))); }
+    else if (type === 'shelf') { [-0.66, 0.66].forEach(px => add(0.07, 1.8, 0.45, wood, px, 0.9, 0)); [0.15, 0.7, 1.25, 1.75].forEach(py => add(1.35, 0.05, 0.45, wood, 0, py, 0)); [[-0.4, 0.87], [0.3, 1.42], [0.1, 0.32]].forEach(([px, py]) => add(0.35, 0.28, 0.3, cloth, px, py, 0)); }
+    else { add(1.8, 0.35, 0.8, cloth, 0, 0.25, 0); add(1.8, 0.5, 0.2, cloth, 0, 0.65, -0.3); [-0.82, 0.82].forEach(px => add(0.18, 0.28, 0.8, cloth, px, 0.55, 0)); }
+    g.position.set(x, 0, z); g.rotation.y = type !== 'table' && a ? Math.PI / 2 : 0; scene.add(g);
+    b.collider = { minX: x - w / 2, maxX: x + w / 2, minZ: z - d / 2, maxZ: z + d / 2, top: h }; colliders.push(b.collider);
+  }
   built.push(b);
   builtMeshes.push(mesh);
   return b;
@@ -4477,6 +4531,202 @@ function placePieceAt(type, rotv, x, z, free) {
 function placePiece() { // ставит деталь перед игроком
   const [x, z] = targetPos();
   return placePieceAt(selPiece, rot, x, z, false);
+}
+
+// --- Электрика: генератор питает лампы и турели в радиусе POWER_R ---
+const POWER_R = 15, TURRET_R = 18;
+function makeElectric(b, type) {
+  const g = b.vis = new THREE.Group();
+  const M = (c, r = 0.6, m = 0.4) => new THREE.MeshStandardMaterial({ color: c, roughness: r, metalness: m });
+  const dark = M(0x23262a), steel = M(0x6a7077, 0.4, 0.7);
+  const add = (geo, mat, x, y, z, parent = g) => { const o = new THREE.Mesh(geo, mat); o.position.set(x, y, z); o.castShadow = o.receiveShadow = true; parent.add(o); return o; };
+  const B = (w, h, d) => new THREE.BoxGeometry(w, h, d), C = (r, h) => new THREE.CylinderGeometry(r, r, h, 10);
+  b.led = new THREE.MeshBasicMaterial({ color: 0xaa2222 });
+  if (type === 'generator') {
+    add(B(1.1, 0.08, 0.7), dark, 0, 0.08, 0);
+    [-0.52, 0.52].forEach(x => [-0.32, 0.32].forEach(z => add(C(0.03, 0.8), dark, x, 0.45, z)));  // рама
+    [-0.32, 0.32].forEach(z => add(B(1.1, 0.05, 0.05), dark, 0, 0.85, z));
+    add(B(0.55, 0.42, 0.5), steel, -0.2, 0.34, 0); add(B(0.4, 0.36, 0.5), M(0xc9862a), 0.3, 0.32, 0);
+    add(B(0.8, 0.2, 0.52), M(0xb02a1a), -0.05, 0.69, 0); add(C(0.05, 0.05), dark, 0.1, 0.81, 0);          // бак
+    add(B(0.06, 0.06, 0.02), b.led, 0.38, 0.42, 0.26);
+    b.fuel = 0; b.on = false; b.humT = 0;
+  } else if (type === 'lamp') {
+    add(C(0.18, 0.08), dark, 0, 0.04, 0); add(C(0.04, 2.3), steel, 0, 1.2, 0); add(C(0.2, 0.08), dark, 0, 2.5, 0);
+    add(C(0.12, 0.18), b.led, 0, 2.37, 0); b.led.color.set(0x55524a);
+    b.light = new THREE.PointLight(0xffe6b0, 0, 18, 1); b.light.position.set(b.px, 2.2, b.pz); scene.add(b.light);
+  } else if (type === 'solar') {
+    add(C(0.07, 0.7), steel, 0, 0.35, 0);
+    const p = new THREE.Group(); p.position.y = 0.8; p.rotation.x = 0.55; g.add(p);
+    add(B(1.4, 0.05, 1), steel, 0, 0, 0, p);
+    for (let i = 0; i < 4; i++) for (let j = 0; j < 3; j++) add(B(0.31, 0.02, 0.29), M(0x1c3a7a, 0.2, 0.6), -0.505 + i * 0.337, 0.035, -0.32 + j * 0.32, p);
+    add(B(0.07, 0.07, 0.07), b.led, 0, 0.55, 0.06);
+  } else if (type === 'flood') {
+    add(C(0.25, 0.1), dark, 0, 0.05, 0); add(C(0.06, 2.5), steel, 0, 1.3, 0); add(B(0.55, 0.4, 0.2), dark, 0, 2.65, 0);
+    add(B(0.45, 0.3, 0.03), b.led, 0, 2.65, 0.11);
+    b.light = new THREE.SpotLight(0xf4f8ff, 0, 40, 0.55, 0.5, 1);
+    const q = b.prot * Math.PI / 2; b.light.position.set(b.px + Math.sin(q) * 0.2, 2.65, b.pz + Math.cos(q) * 0.2);
+    const aim = new THREE.Object3D(); aim.position.set(0, 0, 10); g.add(aim); b.light.target = aim; scene.add(b.light);
+  } else if (type === 'trap') {
+    add(B(1.8, 0.06, 1.8), dark, 0, 0.03, 0);
+    for (let i = -3; i <= 3; i++) add(B(0.05, 0.03, 1.7), steel, i * 0.25, 0.075, 0);
+    [-0.82, 0.82].forEach(x => add(B(0.08, 0.1, 0.08), b.led, x, 0.09, 0.82));
+  } else if (type === 'siren') {
+    add(C(0.2, 0.1), dark, 0, 0.05, 0); add(C(0.05, 2.4), steel, 0, 1.25, 0);
+    [-1, 1].forEach(k => add(new THREE.CylinderGeometry(0.24, 0.06, 0.35, 12), M(0xcc3322), 0, 2.55, k * 0.2).rotation.x = k * Math.PI / 2);
+    add(B(0.12, 0.12, 0.12), b.led, 0, 2.8, 0); b.on = false; b.humT = 0;
+  } else if (type === 'pump') {
+    add(B(0.7, 0.2, 0.7), dark, 0, 0.1, 0); add(C(0.25, 0.7), M(0x3a7aaa), 0, 0.55, 0); add(C(0.07, 0.35), steel, 0, 1.05, 0);
+    add(B(0.1, 0.08, 0.4), steel, 0, 1.18, 0.18); add(B(0.07, 0.07, 0.02), b.led, 0, 0.65, 0.26);
+    b.fuel = 0; b.humT = 0;
+  } else if (type === 'med') {
+    add(B(0.7, 1.1, 0.4), M(0xe8e8e2, 0.5, 0.1), 0, 0.6, 0);
+    add(B(0.36, 0.1, 0.02), M(0xc02020), 0, 0.8, 0.21); add(B(0.1, 0.36, 0.02), M(0xc02020), 0, 0.8, 0.21);
+    add(B(0.1, 0.06, 0.02), b.led, 0, 0.35, 0.21);
+  } else {
+    add(C(0.32, 0.1), dark, 0, 0.05, 0); add(C(0.09, 0.9), steel, 0, 0.55, 0);
+    const head = b.head = new THREE.Group(); head.position.y = 1.15; g.add(head);
+    add(B(0.34, 0.28, 0.5), M(0x4a5230), 0, 0, 0, head); add(B(0.14, 0.2, 0.24), dark, 0.25, -0.02, -0.05, head);
+    [-0.07, 0.07].forEach(x => add(C(0.03, 0.5), dark, x, 0.02, 0.46, head).rotation.x = Math.PI / 2);
+    add(B(0.06, 0.06, 0.02), b.led, 0, 0.1, -0.26, head);
+    b.flash = add(B(0.22, 0.08, 0.1), flashMat, 0, 0.02, 0.76, head); b.flash.visible = false; b.cd = 0;
+  }
+}
+const sunUp = () => gameHour >= 6 && gameHour < 19;
+const powers = g => (g.type === 'solar' && sunUp()) || (g.type === 'generator' && g.on);
+const genNear = (b) => { const site = siteAt(b.px, b.pz), near = built.filter(g => powers(g) && (Math.hypot(g.px - b.px, g.pz - b.pz) <= POWER_R || (site && siteAt(g.px, g.pz) === site))); return near.find(g => g.type === 'solar') || near[0]; }; // сначала солнце, чтобы беречь бензин
+const drain = (src, n) => { if (src.type === 'generator') src.fuel = Math.max(0, src.fuel - n); };
+function elecPrompt(b) {
+  if (b.type === 'siren') return `[E] Сирена: ${b.on ? 'выключить' : 'включить'}${genNear(b) ? '' : ' (нет питания)'}`;
+  if (b.type === 'pump') return `[E] Насос: взять воду (готово ${Math.floor(b.fuel)})${genNear(b) ? '' : ' (нет питания)'}`;
+  return `[E] Генератор ${b.on ? 'работает' : 'выключен'}, бензин ${Math.ceil(b.fuel)}%: ${b.fuel <= 60 && countOf('fuel') > 0 ? 'долить канистру' : b.on ? 'выключить' : 'запустить'}`;
+}
+function useElectric(b) {
+  if (b.type === 'generator') return useGenerator(b);
+  if (b.type === 'siren') { b.on = !b.on; return notify(b.on ? 'Сирена включена' : 'Сирена выключена'); }
+  if (b.fuel < 1) return notify('Вода ещё не накопилась');
+  if (freeRoom('water') < 1) return notify('Инвентарь полон');
+  b.fuel--; addItem('water', 1); notify('Взята вода');
+}
+function useGenerator(b) { // E: долить канистру, если она есть и в баке есть место, иначе пуск или стоп
+  if (b.fuel <= 60 && countOf('fuel') > 0) { takeItem('fuel', 1); b.fuel = Math.min(100, b.fuel + 40); b.on = true; return notify(`Генератор заправлен: ${Math.round(b.fuel)}%`); }
+  if (!b.on && b.fuel <= 0) return notify('Генератор пуст: нужна канистра бензина');
+  b.on = !b.on; notify(b.on ? 'Генератор запущен. Гул слышат зомби' : 'Генератор выключен');
+}
+const _tFrom = new THREE.Vector3(), _tDir = new THREE.Vector3();
+function updatePower(dt) {
+  for (const b of built) {
+    if (b.type === 'generator') {
+      if (b.on) {
+        b.fuel = Math.max(0, b.fuel - 0.15 * dt); if (b.fuel <= 0) { b.on = false; notify('В генераторе кончился бензин'); }
+        b.humT -= dt; if (b.humT <= 0 && net.role !== 'client') { b.humT = 4; makeNoise(b.px, b.pz, 45); }
+      }
+      b.led.color.set(b.on ? 0x33ee55 : 0xaa2222);
+    } else if (b.type === 'lamp') {
+      const on = !!genNear(b); b.light.intensity = on ? 9 : 0; b.led.color.set(on ? 0xfff2c0 : 0x55524a);
+    } else if (b.type === 'solar') {
+      b.led.color.set(sunUp() ? 0x33ee55 : 0xaa2222);
+    } else if (b.type !== 'turret') {
+      const src = genNear(b);
+      b.led.color.set(!src ? 0x552222 : b.type === 'flood' ? 0xffffff : b.type === 'trap' ? 0x55bbff : 0x33ee55);
+      if (b.type === 'flood') b.light.intensity = src ? 25 : 0;
+      if (!src) continue;
+      if (b.type === 'trap') {
+        b.cd = (b.cd || 0) - dt;
+        if (b.cd > 0) continue;
+        for (const z of zombies) if (z.hp > 0 && Math.hypot(z.mesh.position.x - b.px, z.mesh.position.z - b.pz) < 1.3) { damageZombie(z, 10); drain(src, 0.15); b.cd = 0.5; }
+      } else if (b.type === 'siren' && b.on) {
+        drain(src, 0.1 * dt); b.humT -= dt;
+        if (b.humT <= 0 && net.role !== 'client') { b.humT = 2; makeNoise(b.px, b.pz, 90); }
+      } else if (b.type === 'pump' && b.fuel < 3) {
+        b.fuel = Math.min(3, b.fuel + dt / 60); drain(src, 0.03 * dt);
+      } else if (b.type === 'med' && health > 0 && health < 100 && Math.hypot(camera.position.x - b.px, camera.position.z - b.pz) < 3) {
+        health = Math.min(100, health + 3 * dt); drain(src, 0.2 * dt);
+      }
+    } else {
+      const gen = genNear(b); b.led.color.set(gen ? 0x33ee55 : 0xaa2222);
+      b.cd -= dt; b.flash.visible = b.cd > 0.4;
+      if (!gen) continue;
+      _tFrom.set(b.px, 1.17, b.pz);
+      let target = null, best = TURRET_R;
+      for (const z of zombies) { const d = Math.hypot(z.mesh.position.x - b.px, z.mesh.position.z - b.pz); if (d < best && z.hp > 0) { best = d; target = z; } }
+      if (!target) continue;
+      _tDir.set(target.mesh.position.x, target.mesh.position.y + 1, target.mesh.position.z).sub(_tFrom);
+      const dist = _tDir.length(); raycaster.set(_tFrom, _tDir.normalize());
+      if (raycaster.intersectObjects(blockers, false).some(h => h.distance < dist && h.object !== b.mesh)) continue;   // за стеной не стреляет
+      b.head.rotation.y = Math.atan2(_tDir.x, _tDir.z);
+      if (b.cd > 0) continue;
+      b.cd = 0.45; damageZombie(target, 12); drain(gen, 0.1);
+      if (net.role !== 'client') makeNoise(b.px, b.pz, 50);
+    }
+  }
+}
+
+// --- Занятые здания: поставь генератор на складе или в его подвале, и склад твой. U - улучшения ---
+const UPGRADES = [
+  { id: 'door', name: 'Гаражные ворота', wood: 10, scrap: 8 },
+  { id: 'light', name: 'Свет на складе и в подвале', wood: 4, scrap: 6 },
+  { id: 'yard', name: 'Расширение: двор с забором', wood: 20, scrap: 12 },
+];
+const inRect = (x, z, cx, cz, hw, hd) => Math.abs(x - cx) < hw && Math.abs(z - cz) < hd;
+const siteAt = (x, z) => warehouses.find(w => inRect(x, z, w.x, w.z, 8, 6) || inRect(x, z, w.bx, w.bz, 9, 6) || (w.up && w.up.yard && inRect(x, z, w.x, w.z + 12.5, 11, 6.5)));
+const claimed = w => built.some(b => b.type === 'generator' && siteAt(b.px, b.pz) === w);
+function addUpgrade(w, id) {
+  w.up = w.up || {};
+  if (w.up[id]) return;
+  w.up[id] = 1;
+  const box = (bw, bh, bd, color, x, y, z, parent = scene) => { const o = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bd), std(color, 0.7)); o.position.set(x, y, z); o.castShadow = o.receiveShadow = true; parent.add(o); return o; };
+  if (id === 'door') { // секционные ворота в проёме, поднимаются на E
+    const z = w.z + 6, vis = new THREE.Group(); vis.position.set(w.x, 0, z); scene.add(vis);
+    for (let i = 0; i < 7; i++) box(4.7, 0.57, 0.14, i % 2 ? 0x8a949c : 0x7a848c, 0, 0.3 + i * 0.6, 0, vis);
+    box(0.5, 0.08, 0.22, 0x222428, 0, 0.8, 0, vis);
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(4.7, 4.2, 0.3), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })); mesh.position.set(w.x, 2.1, z); scene.add(mesh);
+    const col = { minX: w.x - 2.4, maxX: w.x + 2.4, minZ: z - 0.2, maxZ: z + 0.2, top: 4.2 }; colliders.push(col); blockers.push(mesh);
+    built.push({ key: 'site-door-' + w.id, type: 'rollup', mesh, vis, doorCol: col, colliders: [col], open: false, ang: 0, px: w.x, pz: z, prot: 0 });
+  } else if (id === 'light') {
+    w.lights = [[w.x, 4.6, w.z], [w.bx, 2.4, w.bz]].map(([x, y, z]) => { const l = new THREE.PointLight(0xffe8c0, 0, 22, 1); l.position.set(x, y, z); scene.add(l); box(1.2, 0.08, 0.25, 0xfff4d0, x, y + 0.3, z); return l; });
+  } else { // забор вокруг площадки перед входом, спереди проезд 5 м
+    const fence = (x, z, fw, fd) => {
+      box(fw, 0.15, fd, 0x4a5057, x, 1.9, z); box(fw, 0.15, fd, 0x4a5057, x, 0.7, z);
+      const along = fw > fd, len = along ? fw : fd;
+      for (let t = -len / 2; t <= len / 2; t += 0.45) box(0.12, 2.2, 0.12, 0x6a7077, x + (along ? t : 0), 1.1, z + (along ? 0 : t));
+      colliders.push({ minX: x - fw / 2, maxX: x + fw / 2, minZ: z - fd / 2, maxZ: z + fd / 2, top: 2.2 });
+    };
+    fence(w.x - 11, w.z + 12.5, 0.2, 13); fence(w.x + 11, w.z + 12.5, 0.2, 13);
+    [-1, 1].forEach(k => { fence(w.x + k * 6.75, w.z + 19, 8.5, 0.2); fence(w.x + k * 9.5, w.z + 6, 3, 0.2); });
+  }
+}
+const sitePanel = document.createElement('div');
+sitePanel.style.cssText = 'position:fixed;top:30%;left:50%;transform:translateX(-50%);color:#fff;font:17px monospace;background:rgba(12,16,14,.85);padding:14px 20px;border-radius:12px;white-space:pre;display:none';
+document.body.appendChild(sitePanel);
+let siteOpen = null;
+function drawSite() {
+  sitePanel.style.display = siteOpen ? 'block' : 'none';
+  if (siteOpen) sitePanel.textContent = `СКЛАД №${siteOpen.id + 1}: улучшения (у тебя дерево ${countOf('wood')}, металл ${countOf('scrap')})\n` + UPGRADES.map((u, i) => `[${i + 1}] ${u.name}: ${siteOpen.up && siteOpen.up[u.id] ? 'готово' : `дерево ${u.wood}, металл ${u.scrap}`}`).join('\n') + '\n[U] закрыть';
+}
+function siteKey(code) { // true, если клавиша занята панелью
+  if (code === 'KeyU') {
+    const w = siteAt(camera.position.x, camera.position.z);
+    if (siteOpen) siteOpen = null;
+    else if (!w) notify('Улучшения доступны на занятом складе');
+    else if (!claimed(w)) notify('Сначала поставь здесь генератор, чтобы занять склад');
+    else siteOpen = w;
+    drawSite(); return true;
+  }
+  const u = siteOpen && /^Digit[123]$/.test(code) && UPGRADES[+code.slice(5) - 1];
+  if (!u) return false;
+  if (!(siteOpen.up && siteOpen.up[u.id])) {
+    if (!adm('freeBuild') && (countOf('wood') < u.wood || countOf('scrap') < u.scrap)) notify('Не хватает материалов');
+    else { if (!adm('freeBuild')) { takeItem('wood', u.wood); takeItem('scrap', u.scrap); } addUpgrade(siteOpen, u.id); notify('Построено: ' + u.name); }
+  }
+  drawSite(); return true;
+}
+function updateSites(dt) {
+  if (siteOpen && siteAt(camera.position.x, camera.position.z) !== siteOpen) { siteOpen = null; drawSite(); }
+  for (const w of warehouses) if (w.lights) { const on = built.some(g => powers(g) && siteAt(g.px, g.pz) === w); w.lights.forEach(l => { l.intensity = on ? 14 : 0; }); }
+  for (const b of built) if (b.type === 'rollup') {
+    b.ang += ((b.open ? 1 : 0) - b.ang) * Math.min(1, 3 * dt); b.vis.position.y = b.ang * 3.9; b.vis.scale.y = 1 - b.ang * 0.85;
+    const i = blockers.indexOf(b.mesh); if (b.open && i >= 0) blockers.splice(i, 1); else if (!b.open && i < 0) blockers.push(b.mesh);
+  }
 }
 
 // Модели новых деталей
@@ -4873,10 +5123,10 @@ function renderMenu() {
     body += sec('Телепорт') + wrap(btn('На старт', 'admtp:home') + btn('Склад 1', 'admtp:w1') + btn('Склад 2', 'admtp:w2') + btn('Подвал 1', 'admtp:b1') + btn('Подвал 2', 'admtp:b2') + btn('Ближайший ящик', 'admtp:case') + btn('К мотоциклу', 'admtp:bike') + btn('Заправка', 'admtp:gs') + btn('Гараж', 'admtp:gar') + btn('Водокачка', 'admtp:wt') + btn('К джипу', 'admtp:car') + btn('Блокпост', 'admtp:op') + btn('Арсенал', 'admtp:ar'));
   }
   if (menuTab === 'build') { // карточки деталей с иконками, ценой и подсказками
-    body += `<div class="dzm-sec">Строительство</div><div style="opacity:.8;margin-bottom:8px">Дерево: <b>${countOf('wood')}</b> &middot; B включает стройку, 1-${pieceKeys.length} выбирают деталь, Q поворот, V убрать (вернётся половина дерева)</div>`;
+    body += `<div class="dzm-sec">Строительство</div><div style="opacity:.8;margin-bottom:8px">Дерево: <b>${countOf('wood')}</b> &middot; B включает стройку, 1-9 выбирают, X меняет страницу (стены, электрика, мебель). Деталь: деталь, Q поворот, V убрать (вернётся половина дерева)</div>`;
     body += `<div class="dzm-grid">` + pieceKeys.map((k, i) => {
       const p = pieces[k], ok = adm('freeBuild') || countOf('wood') >= p.cost;
-      return `<div class="dzm-bcard${buildMode && selPiece === k ? ' sel' : ''}"><img class="dzm-ico" src="${ICONS[k]}"><div class="dzm-ct"><b>${i + 1}. ${p.name}</b><small>${PIECE_DESC[k] || ''}</small><div class="dzm-chips"><span class="dzm-chip ${ok ? 'ok' : 'no'}"><img src="${ICONS.wood}">${countOf('wood')}/${p.cost}</span></div></div>${btn('Строить', `build:${k}`, true)}</div>`;
+      return `<div class="dzm-bcard${buildMode && selPiece === k ? ' sel' : ''}"><img class="dzm-ico" src="${ICONS[k]}"><div class="dzm-ct"><b>${pageOf(k).indexOf(k) + 1}. ${p.name}${ELECTRIC.includes(k) ? ' ⚡' : ''}</b><small>${PIECE_DESC[k] || ''}</small><div class="dzm-chips"><span class="dzm-chip ${ok ? 'ok' : 'no'}"><img src="${ICONS.wood}">${countOf('wood')}/${p.cost}</span></div></div>${btn('Строить', `build:${k}`, true)}</div>`;
     }).join('') + `</div>`;
   }
   menu.innerHTML =
@@ -4989,10 +5239,11 @@ function makeSave() { // всё, что нужно, чтобы вернуть и
       ammo: ammoBoxes.filter(m => m.userData.dyn).map(m => [m.userData.px, m.userData.pz, m.userData.stash ? 1 : 0]),
       cases: cases.filter(c => c.dyn).map(c => [c.x, c.z, c.rotY, c.stash ? 1 : 0, c.kind || '', c.state === 'empty' ? 2 : (c.state === 'closed' ? 0 : 1)]),
     },
-    built: built.filter(b => b.key !== 'garage').map(b => [b.type, b.px, b.pz, b.prot, b.open ? 1 : 0]),
+    built: built.filter(b => b.key !== 'garage' && b.type !== 'rollup').map(b => [b.type, b.px, b.pz, b.prot, b.open ? 1 : 0, b.fuel || 0, b.on ? 1 : 0]),
     bike: bike ? [bike.rig.root.position.x, bike.rig.root.position.z, bike.heading, bike.fuel] : null,
     cars: cars.map(c => [c.rig.root.position.x, c.rig.root.position.z, c.heading, c.fuel]),
     wh: warehouses.map(w => [w.state, w.hp]),
+    sites: warehouses.map(w => Object.keys(w.up || {})),
     pumps: stations.map(st => st.pumps.map(p => p.fuel)),
     evac: cutscenes.serialize(),
     rpg: rpgSave(),
@@ -5053,8 +5304,9 @@ function applySave(sv) { // накладываем сохранение на т�
   sv.cars.forEach(([x, z, h, f]) => spawnCar(x, z, h, f));
   if (sv.bike) { spawnBike(sv.bike[0], sv.bike[1], sv.bike[2]); bike.fuel = sv.bike[3]; }
   // постройки игрока
-  sv.built.forEach(([type, x, z, r, open]) => { const b = placePieceAt(type, r, x, z, true); if (b && open) { toggleDoor(b); b.ang = 1; } });
+  sv.built.forEach(([type, x, z, r, open, fuel, on]) => { const b = placePieceAt(type, r, x, z, true); if (b && ['generator', 'siren', 'pump'].includes(type)) { b.fuel = fuel || 0; b.on = !!on; } if (b && open) { toggleDoor(b); b.ang = 1; } });
   // склады, колонки, подвал
+  (sv.sites || []).forEach((ids, i) => { if (warehouses[i]) ids.forEach(id => addUpgrade(warehouses[i], id)); });
   sv.wh.forEach(([state, hp], i) => { const w = warehouses[i]; if (!w) return; w.hp = hp; if (state === 'open') { w.state = 'open'; scene.remove(w.hatch); w.hole.visible = true; } });
   sv.pumps.forEach((arr, i) => { const st = stations[i]; if (st) arr.forEach((f, j) => { if (st.pumps[j]) st.pumps[j].fuel = f; }); });
   cutscenes.restore(sv.evac);     // финал: уже был (4) или объявлен (1)
@@ -5938,6 +6190,7 @@ addEventListener('keydown', e => {
     if (e.code === 'KeyR') fcFocus();
     return;
   }
+  if (gameStarted && !menuOpen && !e.repeat && siteKey(e.code)) return;
   keys[e.code] = true;
   if (e.code === 'KeyR') startReload();
   if (e.code === 'KeyB' && !riding) buildMode = !buildMode;
@@ -5945,7 +6198,9 @@ addEventListener('keydown', e => {
   if (e.code === 'F8' && POST) { e.preventDefault(); postOn = !postOn; applyShadowQuality(); try { localStorage.setItem('dz_post', postOn ? '1' : '0'); } catch (err) { /* нет доступа */ } notify(postOn ? 'Эффекты картинки: вкл (F8)' : 'Эффекты картинки: выкл (F8)'); }
   if (e.code === 'KeyT' && gameStarted && !riding) { selfView = !selfView; notify(selfView ? 'Вид со стороны (T - вернуться)' : 'Вид от первого лица'); }   // посмотреть на своего персонажа
   if (buildMode) {
-    if (e.code >= 'Digit1' && e.code <= ('Digit' + pieceKeys.length)) selPiece = pieceKeys[+e.code.slice(5) - 1];
+    const num = /^Digit\d$/.test(e.code) ? (+e.code.slice(5) || 10) : 0;   // 0 - десятая деталь
+    if (num && pageOf(selPiece)[num - 1]) selPiece = pageOf(selPiece)[num - 1];
+    if (e.code === 'KeyX') selPiece = PAGES[nextPage(selPiece)][0];
     if (e.code === 'KeyQ') rot = (rot + 1) % 4;
     if (e.code === 'KeyV') removePiece();
   } else {
@@ -6938,6 +7193,7 @@ function loop() {
   updateCorpses(dt);
   updateWater(dt); updateWild(dt); updateCity(dt);
   if (net.role !== 'client') updateNoise();
+  updatePower(dt); updateSites(dt);
   for (let i = zombies.length - 1; i >= 0; i--) {
     const z = zombies[i];
     if (net.role === 'client') { clientZombie(z, dt); continue; } // у клиента зомби двигает хозяин комнаты
@@ -6997,7 +7253,7 @@ function loop() {
   const mm = String(Math.floor((gameHour % 1) * 60)).padStart(2, '0');
   const slotsRow = `<div style="display:flex;gap:6px;justify-content:center">${[0, 1, 2, 3, 4].map(i => slotHtml(i, i === heldSlot, false)).join('')}</div>`;
   const info = buildMode
-    ? '<div class="dzh">' + pieceKeys.map((k, i) => `<span class="dzh-c${selPiece === k ? ' on' : ''}"><b>${i + 1}</b><img src="${ICONS[k]}">${pieces[k].name}<i style="font-style:normal;color:${adm('freeBuild') || countOf('wood') >= pieces[k].cost ? '#9fd36a' : '#e07a6a'}">${pieces[k].cost}</i></span>`).join('') + `</div>Дерево: ${countOf('wood')}<br>[Q] поворот   [клик] поставить   [V] убрать   [B] выйти`
+    ? '<div class="dzh"><span class="dzh-c"><b>X</b>' + PAGE_NAMES[nextPage(selPiece)] + '</span>' + pageOf(selPiece).map((k, i) => `<span class="dzh-c${selPiece === k ? ' on' : ''}"><b>${i + 1}</b><img src="${ICONS[k]}">${pieces[k].name}<i style="font-style:normal;color:${adm('freeBuild') || countOf('wood') >= pieces[k].cost ? '#9fd36a' : '#e07a6a'}">${pieces[k].cost}</i></span>`).join('') + `</div>Дерево: ${countOf('wood')}<br>[Q] поворот   [клик] поставить   [V] убрать   [B] выйти`
     : `[F] Фонарик ${flashOn ? 'вкл' : 'выкл'}   [R] Перезарядка${hasShotgun || hasAxe || hasAK || hasRifle || hasMachete ? '   [Q] Оружие' : ''}   [1-5] В руку   [E] Взять   [B] Строить   [T] Вид   [G] Камера   [Tab] Меню   ${hh}:${mm}<br>Дерево: ${countOf('wood')}   Лом: ${countOf('scrap')}`;
   const hotHtml = slotsRow + `<div style="margin-top:6px;font-size:16px">${info}</div>`;
   if (hotHtml !== lastHot) { hotbar.innerHTML = hotHtml; lastHot = hotHtml; }
