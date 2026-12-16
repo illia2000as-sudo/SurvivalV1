@@ -3,7 +3,9 @@ import { initCutscenes } from './scenes/index.js'; // вступление и ф
 import { createWeaponModels } from './models/weapons.js'; // охотничья винтовка и мачете
 import { createItemModels } from './models/items.js'; // модели предметов: консервы, вода, аптечки, канистра, ящик патронов
 import { createJetModels } from './models/jet.js'; // истребитель, РПГ и ракета (админ)
-import { buildCity } from './world/city.js';       // город многоквартирных домов и стартовая квартира
+import { buildCity } from './world/city.js';
+import { mapHeight, nearSea, blocksLake, SEA_RECTS, PLACES, ROADS } from './world/mapdata.js';   // карта мира: моря, острова, площадки и дороги
+import { buildMap } from './world/map.js';                              // маяк, порты, ферма, аэропорт, база и дороги       // город многоквартирных домов и стартовая квартира
 // Джип и выживший из GLB (2.5.0). Модуль подключается динамически: если он или загрузчик GLTF не найдутся, игра работает на процедурных моделях.
 let GL = null;
 try { GL = await import('./models/glbModels.js'); } catch (err) { console.warn('GLB-модели отключены:', err); }
@@ -91,15 +93,19 @@ function lakeQ(l, x, z) {        // < 1 - вода, 1 - берег, дальше
     const reach = r * Math.max(asp, 1) * LAKE_BEACH * 1.4;
     const edge = Math.max(Math.abs(x), Math.abs(z)), round = Math.pow(Math.pow(Math.abs(x), 8) + Math.pow(Math.abs(z), 8), 0.125);
     if (edge - reach < FLAT_HALF + 12 || round + reach > 470) continue;      // не заходит в ровную зону и в горы
-    if (rawTerrainY(x, z) > 7) continue;
+    if (rawTerrainY(x, z) > 7 || blocksLake(x, z, reach)) continue;
     let steep = false; for (let k = 0; k < 8; k++) { const an = k / 8 * Math.PI * 2; if (rawTerrainY(x + Math.cos(an) * reach * 0.7, z + Math.sin(an) * reach * 0.7) > 16) steep = true; }
     if (steep) continue;                                                       // на крутых холмах озёра не копаем
     if (LAKES.some(o => Math.hypot(o.x - x, o.z - z) < (o.reach + reach) * 0.8)) continue;
     LAKES.push({ x, z, r, asp, rot, nx: _hash2(i, 401) * 100, nz: _hash2(i, 503) * 100, depth: 2.0 + r * 0.06, reach, reach2: reach * reach });
   }
 })();
-function terrainY(x, z) { // высота земли в точке (с озёрами)
-  const h = rawTerrainY(x, z);
+// Подвалы складов стоят в (-600, 600) и (-660, 600), под горами: внутри них пол на нуле. Включается после постройки земли, чтобы сами горы не проваливались.
+let basementFloor = false, mapSite = null;   // mapSite: места карты (маяк, порты...), обновляется в цикле
+const inBasementArea = (x, z) => x < -590 && x > -670 && z > 593 && z < 607;
+function terrainY(x, z) { // высота земли в точке (с озёрами, морями и площадками карты)
+  if (basementFloor && inBasementArea(x, z)) return 0;
+  const h = mapHeight(x, z, rawTerrainY(x, z), _vnoise);
   if (!LAKES.length || Math.max(Math.abs(x), Math.abs(z)) <= FLAT_HALF) return h;
   let out = h;
   for (const l of LAKES) {
@@ -114,6 +120,7 @@ function terrainY(x, z) { // высота земли в точке (с озёр�
 }
 function lakeShore(x, z) { // наименьшее q среди озёр (для песка и ила на земле, тростника)
   let m = 99;
+  if (nearSea(x, z)) m = 1 + (terrainY(x, z) - WATER_Y);   // берег моря считаем по высоте: ниже воды - ил, до +1,2 м - песок
   for (const l of LAKES) { const dx = x - l.x, dz = z - l.z; if (dx * dx + dz * dz > l.reach2) continue; const q = lakeQ(l, x, z); if (q < m) m = q; }
   return m;
 }
@@ -240,7 +247,7 @@ groundGeo.rotateX(-Math.PI / 2);
     const rocky = Math.min(1, Math.max(0, (slope - 0.3) / 0.5) + Math.max(0, (h - 45) / 40));
     c.setRGB(1, 1, 1).lerp(rockCol, rocky).multiplyScalar(0.94 + _vnoise(x / 35, z / 35) * 0.12); // светлые и тёмные пятна
     colors[i * 3] = c.r; colors[i * 3 + 1] = c.g; colors[i * 3 + 2] = c.b;
-    if (LAKES.length) { const q = lakeShore(x, z); shore[i * 2] = q < 1.1 ? 1 : Math.max(0, (LAKE_BEACH - q) / (LAKE_BEACH - 1.1)); shore[i * 2 + 1] = q < 1 ? Math.min(1, (1 - q) / 0.4) : 0; }
+    { const q = lakeShore(x, z); shore[i * 2] = q < 1.1 ? 1 : Math.max(0, (LAKE_BEACH - q) / (LAKE_BEACH - 1.1)); shore[i * 2 + 1] = q < 1 ? Math.min(1, (1 - q) / 0.4) : 0; }
   }
   groundGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   groundGeo.setAttribute('shore', new THREE.BufferAttribute(shore, 2));
@@ -2319,7 +2326,7 @@ function buildWarehouse(x, z, idx) {
   const hx = x + 3.6, hz = z - 2.2;
   const hatch = makeHatch(); hatch.position.set(hx, 0.04, hz); scene.add(hatch);
   const hole = makeHole(); hole.position.set(hx, 0.04, hz); hole.visible = false; scene.add(hole);
-  const bx = 600 + idx * 60, bz = 600;
+  const bx = -600 - idx * 60, bz = 600;   // с 2.17.0 в юго-западном углу: на старом месте теперь море
   const lad = buildBasement(bx, bz);
   return { id: idx, x, z, hx, hz, hatch, hole, hp: 7, state: 'closed', bx, bz, ladderX: lad.x, ladderZ: lad.z };
 }
@@ -2373,6 +2380,7 @@ function buildBasement(bx, bz) { // подземное помещение (да�
   return { x: lx - 1.1, z: bz };
 }
 
+basementFloor = true;
 (function placeWarehouses() {
   const spots = [];
   for (let tries = 0; tries < 500 && spots.length < 2; tries++) {
@@ -3624,6 +3632,75 @@ function spawnCar(x, z, heading, fuel) {
   cars.push(c); parkCarCollider(c);
   return c;
 }
+// --- Лодка (2.18.0): та же система, что у джипа (E - сесть, W/S газ, A/D руль, F фара), но плавает только по воде ---
+const boatSpots = [];                       // где стоят лодки при создании мира (если их нет в старом сохранении)
+const foamMat = new THREE.MeshBasicMaterial({ color: 0xeaf4f6, transparent: true, opacity: 0.45, depthWrite: false });
+function createBoatRig() {
+  const root = new THREE.Group(), tilt = new THREE.Group(); root.add(tilt);
+  const mat = (c, r = 0.7, m = 0.1, ex) => new THREE.MeshStandardMaterial(Object.assign({ color: c, roughness: r, metalness: m, flatShading: true }, ex || {}));
+  const white = mat(0xe8ecee), blue = mat(0x1f4e79), dark = mat(0x2a2d30), wood = mat(0x8a6a42), glass = mat(0x9fc4d8, 0.2, 0.1, { transparent: true, opacity: 0.45 });
+  const box = (w, h, d, m, x, y, z, p = tilt) => { const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); o.position.set(x, y, z); o.castShadow = true; p.add(o); return o; };
+  const hullShape = new THREE.Shape(); // вид сверху: нос в -Z
+  [[0, -2.9], [0.55, -2.0], [0.98, -0.6], [1.05, 1.4], [0.9, 2.3], [-0.9, 2.3], [-1.05, 1.4], [-0.98, -0.6], [-0.55, -2.0]].forEach(([x, z], i) => i ? hullShape.lineTo(x, -z) : hullShape.moveTo(x, -z));
+  const hg = new THREE.ExtrudeGeometry(hullShape, { depth: 0.85, bevelEnabled: false }); hg.rotateX(-Math.PI / 2);   // из XY в XZ, высота вверх
+  const hull = new THREE.Mesh(hg, white); hull.position.y = -0.2; hull.castShadow = true; tilt.add(hull);
+  const stripe = new THREE.Mesh(hg, blue); stripe.scale.set(1.01, 0.28, 1.01); stripe.position.y = -0.2; tilt.add(stripe);
+  box(1.7, 0.06, 3.6, wood, 0, 0.64, 0.5); box(1.9, 0.06, 1.8, wood, 0, 0.64, -1.5);                               // палуба и носовая площадка
+  box(0.9, 0.45, 0.5, white, 0, 0.9, -0.1); box(0.7, 0.04, 0.4, dark, 0, 1.14, -0.1);                              // консоль
+  box(0.06, 0.55, 0.9, glass, 0.4, 1.0, -0.62); box(0.06, 0.55, 0.9, glass, -0.4, 1.0, -0.62); box(0.9, 0.5, 0.05, glass, 0, 1.2, -0.9);   // стекло
+  box(1.5, 0.12, 0.5, dark, 0, 0.78, 1.6); box(1.5, 0.35, 0.1, dark, 0, 1.0, 1.85);                                // сиденье
+  const motor = new THREE.Group(); motor.position.set(0, 0.5, 2.4); tilt.add(motor);                                // подвесной мотор
+  box(0.42, 0.7, 0.5, dark, 0, 0.1, 0, motor); box(0.14, 0.9, 0.18, dark, 0, -0.55, 0.2, motor);
+  const prop = new THREE.Group(); prop.position.set(0, -1.0, 0.36); motor.add(prop); box(0.8, 0.06, 0.06, mat(0xb0b4b8, 0.4, 0.7), 0, 0, 0, prop); box(0.06, 0.8, 0.06, mat(0xb0b4b8, 0.4, 0.7), 0, 0, 0, prop);
+  const steerWheel = new THREE.Group(); steerWheel.position.set(0, 1.1, 0.02); tilt.add(steerWheel);
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.02, 6, 14), dark); ring.rotation.x = -0.6; steerWheel.add(ring);
+  const lens = mat(0x222222, 0.3, 0, { emissive: 0xfff0c0, emissiveIntensity: 0 }), tail = mat(0x330000, 0.5, 0, { emissive: 0xff2200, emissiveIntensity: 0.35 });
+  box(0.3, 0.14, 0.14, lens, 0, 0.8, -2.55); box(0.1, 0.08, 0.06, tail, 0.5, 0.75, 2.3);
+  const exhaustPos = new THREE.Object3D(); exhaustPos.position.set(0, 0.2, 2.6); tilt.add(exhaustPos);
+  const driver = new THREE.Group(); driver.visible = false; tilt.add(driver);
+  const eye = new THREE.Object3D(); eye.position.set(0, 1.55, 0.55); tilt.add(eye);
+  return { root, tilt, steerL: new THREE.Object3D(), steerR: new THREE.Object3D(), steerWheel, spins: [], lenses: [lens], exhaustPos, eye, driver, prop, M: { lens, tail } };
+}
+function spawnBoat(x, z, heading, fuel, remember = true) {
+  const rig = createBoatRig();
+  rig.root.position.set(x, WATER_Y + 0.15, z); rig.root.rotation.y = heading; scene.add(rig.root);
+  const c = { rig, heading, v: 0, steer: 0, lean: 0, leanT: 0, pitch: 0, fuel: fuel === undefined ? 60 : fuel, on: false, light: false, collider: null, rpm: 0, accel: 0, gas: 0, puffT: 0, dustT: 0, boat: true };
+  cars.push(c); parkCarCollider(c);
+  if (remember) boatSpots.push([x, z, heading]);
+  return c;
+}
+const _bp = new THREE.Vector3();
+const boatWet = (x, z) => terrainY(x, z) < WATER_Y - 0.45;    // глубже колена: лодка пройдёт
+function updateBoat(dt) {
+  const c = curCar, root = c.rig.root;
+  if (c.fuel <= 0 && c.on) { c.on = false; notify('Бензин кончился!'); }
+  const ok = c.fuel > 0 && c.on;
+  const gas = keys.KeyW && ok ? 1 : 0, brk = keys.KeyS ? 1 : 0, hand = keys.Space ? 1 : 0;
+  const steerIn = (keys.KeyA ? 1 : 0) - (keys.KeyD ? 1 : 0), VMAX = adm('turbo') ? 28 : 14;
+  let v = c.v;
+  if (gas) v += 4.2 * (adm('turbo') ? 2 : 1) * (1 - Math.max(0, v) / VMAX) * dt;
+  if (brk) { if (v > 0.3) v -= 7 * dt; else if (ok) v = Math.max(-3, v - 2 * dt); }
+  if (hand) v -= Math.sign(v) * Math.min(Math.abs(v), 10 * dt);
+  v -= Math.sign(v) * Math.min(Math.abs(v), (0.35 + 0.03 * v * v) * dt);   // вода тормозит сильнее дороги
+  v = clamp(v, -3, VMAX);
+  c.accel = dt > 0 ? (v - c.v) / dt : 0; c.v = v; c.gas = gas;
+  c.steer += (steerIn * 0.55 - c.steer) * Math.min(1, 4 * dt);
+  const w = c.steer * 1.5 * clamp(Math.abs(v) / 3, 0.15, 1) * (v < -0.2 ? -1 : 1);      // лодка поворачивает и на малом ходу
+  const oldH = c.heading; c.heading += w * dt; yaw += c.heading - oldH;
+  const ox = root.position.x, oz = root.position.z, sx = Math.sin(c.heading), cz = Math.cos(c.heading);
+  root.position.x += -sx * v * dt; root.position.z += -cz * v * dt;
+  const p = root.position;
+  if (!boatWet(p.x, p.z) || !boatWet(p.x - sx * 2.6, p.z - cz * 2.6) || !boatWet(p.x + sx * 2.1, p.z + cz * 2.1) || Math.abs(p.x) > 640 || Math.abs(p.z) > 640) { // берег или мель
+    p.x = ox; p.z = oz; if (Math.abs(v) > 3) notify('Берег!'); c.v *= -0.15;
+  }
+  const pf = { x: p.x - sx * 2, z: p.z - cz * 2 }, fx = pf.x, fz = pf.z; resolveCollisions(pf, 1.0);
+  if (Math.hypot(pf.x - fx, pf.z - fz) > 0.02) { p.x += pf.x - fx; p.z += pf.z - fz; c.v *= 0.5; }
+  c.leanT = clamp(-w * v * 0.03, -0.18, 0.18);
+  c.pitch += (clamp(-c.accel * 0.01, -0.08, 0.08) - c.pitch) * Math.min(1, 4 * dt);
+  if (c.on) c.fuel = Math.max(0, c.fuel - (0.04 + gas * 0.3) * dt);
+  if (adm('infFuel')) c.fuel = 100;
+  c.rpm = c.on ? 900 + clamp(Math.abs(v) / VMAX, 0, 1) * 3500 + gas * 500 : 0;
+}
 function mountCar(c) {
   if (riding || health <= 0) return;
   riding = true; drive = 'car'; curCar = c;
@@ -3631,15 +3708,16 @@ function mountCar(c) {
   c.on = c.fuel > 0;
   yaw = c.heading; pitch = -0.1;
   try { bActx = bActx || new (window.AudioContext || window.webkitAudioContext)(); if (bActx.state === 'suspended') bActx.resume(); } catch (err) { bActx = null; }
-  notify(c.on ? 'W - газ, S - тормоз и задний ход, A/D - руль, Пробел - ручник. E - выйти' : 'Нет бензина! Заправь джип (колонка или канистра из слотов 1-5)');
+  notify(c.on ? 'W - газ, S - тормоз и задний ход, A/D - руль, Пробел - стоп. E - выйти' : `Нет бензина! Заправь ${c.boat ? 'лодку' : 'джип'} (канистра из слотов 1-5)`);
 }
 function dismountCar() {
   if (!riding || drive !== 'car' || !curCar) return;
   const c = curCar;
   if (Math.abs(c.v) > 6) return notify('Сначала остановись');
+  if (c.boat) c.v = 0;
   riding = false; drive = null;
   const r = c.rig.root, h = c.heading;
-  camera.position.set(r.position.x - Math.cos(h) * 1.9, 1.7, r.position.z + Math.sin(h) * 1.9); // выходим влево
+  camera.position.set(r.position.x - Math.cos(h) * (c.boat ? 2.4 : 1.9), 1.7, r.position.z + Math.sin(h) * (c.boat ? 2.4 : 1.9)); // выходим влево (с лодки - в воду, плыви к берегу)
   resolveCollisions(camera.position, 0.4);
   yaw = h; pitch = 0; camera.rotation.z = 0;
   c.on = false; c.v = 0; c.gas = 0; curCar = null;
@@ -3695,6 +3773,11 @@ function updateCarVisuals(dt) { // положение, руль, колёса, �
     c.lean += ((driving ? c.leanT : 0) - c.lean) * Math.min(1, 6 * dt);
     if (!driving) { const k = Math.exp(-dt * 6); c.pitch *= k; c.steer *= k; }
     rig.root.rotation.y = c.heading;
+    if (c.boat) { // качка на воде; винт крутится на ходу
+      rig.root.position.y = WATER_Y + 0.12 + Math.sin(gunT * 1.7 + c.rig.root.position.x) * 0.04 + Math.sin(gunT * 2.9) * 0.015;
+      c.pitch += Math.sin(gunT * 1.3) * 0.0006; if (rig.prop && c.on) rig.prop.rotation.z += (6 + Math.abs(c.v) * 3) * dt;
+      if (driving && Math.abs(c.v) > 2 && (c.dustT -= dt) <= 0) { c.dustT = 0.07; _p.set(rig.root.position.x + Math.sin(c.heading) * 2.7, WATER_Y + 0.05, rig.root.position.z + Math.cos(c.heading) * 2.7); addPuff(_p, new THREE.Vector3((Math.random() - 0.5) * 1.2, 0.6, (Math.random() - 0.5) * 1.2), foamMat, 0.9, 1.4); }   // белый след
+    }
     rig.tilt.rotation.set(c.pitch, 0, c.lean);
     if (driving && c.on) rig.tilt.position.set(Math.sin(gunT * 60) * 0.002, Math.sin(gunT * 77) * 0.002, 0); else rig.tilt.position.set(0, 0, 0);
     rig.steerL.rotation.y = c.steer; rig.steerR.rotation.y = c.steer;
@@ -3713,7 +3796,7 @@ function updateCarVisuals(dt) { // положение, руль, колёса, �
           rig.exhaustPos.getWorldPosition(_p);
           addPuff(_p, new THREE.Vector3(Math.sin(c.heading) * 0.8 + (Math.random() - 0.5) * 0.3, 0.5, Math.cos(c.heading) * 0.8 + (Math.random() - 0.5) * 0.3), smokeMat, 0.9, 0.8);
         }
-        if (Math.abs(c.v) > 5 && c.dustT <= 0) {
+        if (!c.boat && Math.abs(c.v) > 5 && c.dustT <= 0) {
           c.dustT = 0.06;
           _p.set(rig.root.position.x + Math.sin(c.heading) * 1.4, 0.08, rig.root.position.z + Math.cos(c.heading) * 1.4);
           addPuff(_p, new THREE.Vector3((Math.random() - 0.5) * 0.8, 0.8, (Math.random() - 0.5) * 0.8), dustMat, 0.8, 1.3);
@@ -3753,7 +3836,7 @@ function refuelNearest(amount) { // канистра: заправляет бл�
 }
 function vehicleHud() {
   if (drive === 'jet' && curJet) return jetHud();
-  const v = drive === 'car' ? curCar : bike, name = drive === 'car' ? 'Джип' : 'Мотоцикл';
+  const v = drive === 'car' ? curCar : bike, name = drive === 'car' ? (curCar.boat ? 'Лодка' : 'Джип') : 'Мотоцикл';
   return `${name}: ${Math.round(Math.abs(v.v) * 3.6)} км/ч   Бензин: ${Math.ceil(v.fuel)}%   [E] Выйти  [F] Фара  [C] Вид`;
 }
 
@@ -3943,13 +4026,13 @@ function updatePrompt() {
     }
   }
   if (riding) {
-    promptEl.textContent = drive === 'car' ? '[E] Выйти из джипа' : drive === 'jet' ? '[E] Выйти из истребителя (на земле)' : '[E] Слезть с мотоцикла';
+    promptEl.textContent = drive === 'car' ? (curCar.boat ? '[E] Выйти из лодки (остановись)' : '[E] Выйти из джипа') : drive === 'jet' ? '[E] Выйти из истребителя (на земле)' : '[E] Слезть с мотоцикла';
     promptEl.style.display = 'block';
   } else if (lookedBuilt) {
     promptEl.textContent = ELECTRIC.includes(lookedBuilt.type) ? elecPrompt(lookedBuilt) : lookedBuilt.type === 'bed' ? '[E] Кровать: сохранить игру или лечь спать' : lookedBuilt.type === 'gate' ? (lookedBuilt.open ? '[E] Закрыть ворота' : '[E] Открыть ворота') : (lookedBuilt.open ? '[E] Закрыть дверь' : '[E] Открыть дверь');
     promptEl.style.display = 'block';
   } else if (lookedCar) {
-    promptEl.textContent = `[E] Сесть в джип (бензин ${Math.ceil(lookedCar.fuel)}%)`;
+    promptEl.textContent = `[E] Сесть в ${lookedCar.boat ? 'лодку' : 'джип'} (бензин ${Math.ceil(lookedCar.fuel)}%)`;
     promptEl.style.display = 'block';
   } else if (lookedPump) {
     promptEl.textContent = `[E] Колонка: заправить транспорт рядом или налить канистру (осталось ${Math.round(lookedPump.fuel)})`;
@@ -4634,7 +4717,7 @@ function updatePower(dt) {
       if (b.type === 'trap') {
         b.cd = (b.cd || 0) - dt;
         if (b.cd > 0) continue;
-        for (const z of zombies) if (z.hp > 0 && Math.hypot(z.mesh.position.x - b.px, z.mesh.position.z - b.pz) < 1.3) { damageZombie(z, 10); drain(src, 0.15); b.cd = 0.5; }
+        for (const z of zombies) if (z.hp > 0 && Math.hypot(z.mesh.position.x - b.px, z.mesh.position.z - b.pz) < 1.3) { damageZombie(z, 1.5); drain(src, 0.15); b.cd = 0.5; }
       } else if (b.type === 'siren' && b.on) {
         drain(src, 0.1 * dt); b.humT -= dt;
         if (b.humT <= 0 && net.role !== 'client') { b.humT = 2; makeNoise(b.px, b.pz, 90); }
@@ -4656,7 +4739,7 @@ function updatePower(dt) {
       if (raycaster.intersectObjects(blockers, false).some(h => h.distance < dist && h.object !== b.mesh)) continue;   // за стеной не стреляет
       b.head.rotation.y = Math.atan2(_tDir.x, _tDir.z);
       if (b.cd > 0) continue;
-      b.cd = 0.45; damageZombie(target, 12); drain(gen, 0.1);
+      b.cd = 0.45; damageZombie(target, 1.2); drain(gen, 0.1);
       if (net.role !== 'client') makeNoise(b.px, b.pz, 50);
     }
   }
@@ -5240,9 +5323,10 @@ function makeSave() { // всё, что нужно, чтобы вернуть и
       ammo: ammoBoxes.filter(m => m.userData.dyn).map(m => [m.userData.px, m.userData.pz, m.userData.stash ? 1 : 0]),
       cases: cases.filter(c => c.dyn).map(c => [c.x, c.z, c.rotY, c.stash ? 1 : 0, c.kind || '', c.state === 'empty' ? 2 : (c.state === 'closed' ? 0 : 1)]),
     },
+    dog: dogSave(),
     built: built.filter(b => b.key !== 'garage' && b.type !== 'rollup').map(b => [b.type, b.px, b.pz, b.prot, b.open ? 1 : 0, b.fuel || 0, b.on ? 1 : 0]),
     bike: bike ? [bike.rig.root.position.x, bike.rig.root.position.z, bike.heading, bike.fuel] : null,
-    cars: cars.map(c => [c.rig.root.position.x, c.rig.root.position.z, c.heading, c.fuel]),
+    cars: cars.map(c => [c.rig.root.position.x, c.rig.root.position.z, c.heading, c.fuel, c.boat ? 1 : 0]),
     wh: warehouses.map(w => [w.state, w.hp]),
     sites: warehouses.map(w => Object.keys(w.up || {})),
     pumps: stations.map(st => st.pumps.map(p => p.fuel)),
@@ -5302,8 +5386,10 @@ function applySave(sv) { // накладываем сохранение на т�
   sv.dyn.cases.forEach(([x, z, r, st, kind, state]) => { spawnCase(x, z, r, !!st, kind || undefined); const c = cases[cases.length - 1]; if (state === 1) setCaseOpen(c, false); else if (state === 2) setCaseOpen(c, true); });
   // транспорт
   cars.slice().forEach(c => { if (c.collider) removeFrom(colliders, c.collider); scene.remove(c.rig.root); }); cars.length = 0;
-  sv.cars.forEach(([x, z, h, f]) => spawnCar(x, z, h, f));
+  sv.cars.forEach(([x, z, h, f, bt]) => { if (bt) spawnBoat(x, z, h, f, false); else spawnCar(x, z, h, f); });
+  if (!cars.some(c => c.boat)) boatSpots.forEach(([x, z, h]) => spawnBoat(x, z, h, 60, false));   // сохранение из версии без лодок
   if (sv.bike) { spawnBike(sv.bike[0], sv.bike[1], sv.bike[2]); bike.fuel = sv.bike[3]; }
+  if (sv.dog) dogInit(sv.dog);
   // постройки игрока
   sv.built.forEach(([type, x, z, r, open, fuel, on]) => { const b = placePieceAt(type, r, x, z, true); if (b && ['generator', 'siren', 'pump'].includes(type)) { b.fuel = fuel || 0; b.on = !!on; } if (b && open) { toggleDoor(b); b.ang = 1; } });
   // склады, колонки, подвал
@@ -5831,7 +5917,7 @@ function removePlayer(id) {
   const p = net.players.get(id);
   if (!p) return;
   if (p.av) { scene.remove(p.av.g); disposeObject(p.av.g); }
-  net.players.delete(id); net.conns.delete(id);
+  net.players.delete(id); net.conns.delete(id); voiceDrop(id);
   addChat('', `${p.name} вышел из игры`);
 }
 function ownState() {
@@ -5895,10 +5981,11 @@ function handleHostMsg(conn, m) {
     const id = 'p' + (net.nextId++);
     conn.__pid = id; net.conns.set(id, conn);
     const name = sanitizeName(m.name);
-    upsertPlayer(id, name);
-    const list = [{ id: 'p0', name: net.name }]; net.players.forEach(p => list.push({ id: p.id, name: p.name }));
+    upsertPlayer(id, name); if (m.peer) voice.peerOf.set(id, String(m.peer));
+    voice.peerOf.set('p0', net.peer.id);
+    const list = [{ id: 'p0', name: net.name, peer: net.peer.id }]; net.players.forEach(p => list.push({ id: p.id, name: p.name, peer: voice.peerOf.get(p.id) }));
     netSendTo(conn, { t: 'welcome', id, seed: WORLD_SEED, hour: gameHour, day, players: list });
-    netBroadcast({ t: 'joined', id, name }, conn);
+    netBroadcast({ t: 'joined', id, name, peer: m.peer }, conn);
     addChat('', `${name} зашёл в игру`);
     return;
   }
@@ -5906,6 +5993,7 @@ function handleHostMsg(conn, m) {
   if (!p) return;
   if (m.t === 'ps') { p.x = m.x; p.y = m.y; p.z = m.z; p.yaw = m.yaw; p.w = m.w; p.mv = m.mv; p.hp = m.hp; p.pt = m.pt || 0; p.sp = m.sp || 0; p.sc = m.sc || 0; p.ac = m.ac || 0; }
   else if (m.t === 'zh') { const z = zombies.find(q => q.id === m.id); if (z) z.hp -= Math.min(5, m.d || 0); }
+  else if (m.t === 'vt') { const v = { on: !!m.on, ch: m.ch | 0 }; voice.state.set(pid, v); netBroadcast({ t: 'vt', id: pid, on: v.on, ch: v.ch }, conn); }
   else if (m.t === 'chat') { const text = String(m.text || '').slice(0, 120); addChat(p.name, text); netBroadcast({ t: 'chat', name: p.name, text }); }
 }
 function handleClientMsg(m) {
@@ -5915,7 +6003,7 @@ function handleClientMsg(m) {
     startGame(true, false);
     gameHour = m.hour; day = m.day;
     camera.position.set(1.5 * (parseInt(m.id.slice(1), 10) || 1), 1.7, 0);
-    m.players.forEach(pl => { if (pl.id !== net.id) upsertPlayer(pl.id, pl.name); });
+    m.players.forEach(pl => { if (pl.id !== net.id) { upsertPlayer(pl.id, pl.name); if (pl.peer) { voice.peerOf.set(pl.id, pl.peer); voiceCall(pl.peer); } } });   // новичок звонит всем, остальные отвечают
     notify('Подключено! Enter - чат. Мир общий: зомби и игроки, лут пока у каждого свой');
   }
   else if (m.t === 'full') setMpStatus('В комнате нет мест (максимум 4 игрока)');
@@ -5927,7 +6015,8 @@ function handleClientMsg(m) {
   else if (m.t === 'zs') applyZombieSnapshot(m.list);
   else if (m.t === 'time') { gameHour = m.hour; day = m.day; }
   else if (m.t === 'chat') addChat(m.name, m.text);
-  else if (m.t === 'joined') { upsertPlayer(m.id, m.name); addChat('', `${m.name} зашёл в игру`); }
+  else if (m.t === 'vt') voice.state.set(m.id, { on: !!m.on, ch: m.ch | 0 });
+  else if (m.t === 'joined') { upsertPlayer(m.id, m.name); if (m.peer) voice.peerOf.set(m.id, m.peer); addChat('', `${m.name} зашёл в игру`); }
   else if (m.t === 'left') removePlayer(m.id);
   else if (m.t === 'hurt') { if (health > 0) health -= m.d; }
   else if (m.t === 'boom') toxicPuffs(m.x, m.z);
@@ -5952,7 +6041,7 @@ function hostCreate(name) {
       startGame(true, true);
       notify('Комната создана. Код: ' + code + ' (виден справа вверху). Enter - чат');
     });
-    peer.on('connection', handleHostConn);
+    peer.on('connection', handleHostConn); peer.on('call', voiceAnswer);
     peer.on('error', err => {
       if (err.type === 'unavailable-id' && attempt < 5) tryId(attempt + 1);
       else if (!net.active) setMpStatus('Не удалось создать комнату: ' + err.type);
@@ -5986,15 +6075,86 @@ function joinRoom(code, name, auto) {
   net.name = sanitizeName(name); net.code = code;
   setMpStatus('Подключаюсь...');
   const peer = new window.Peer();
-  net.peer = peer;
+  net.peer = peer; peer.on('call', voiceAnswer);
   peer.on('error', err => { if (!net.active) { setMpStatus('Не удалось подключиться: ' + err.type); mainMenu.style.display = 'flex'; renderMainMenu('mp'); } });
   peer.on('open', () => {
     const conn = peer.connect('dz-' + code, { reliable: true, serialization: 'json' });
     net.hostConn = conn;
-    conn.on('open', () => conn.send({ t: 'hello', name: net.name }));
+    conn.on('open', () => conn.send({ t: 'hello', name: net.name, peer: peer.id }));
     conn.on('data', handleClientMsg);
     conn.on('close', onHostLost);
   });
+}
+
+// --- Рации: голос между игроками (WebRTC-звонки PeerJS). H - говорить, Y - канал 1-5. Дальность 450 м, дальше шипение и тишина ---
+const RADIO_RANGE = 450, RADIO_CHANNELS = 5;
+const voice = { ctx: null, out: null, gate: null, noise: null, mic: false, ch: 1, talking: false, calls: new Map(), peerOf: new Map(), state: new Map(), hud: null, shown: '' };
+function voiceSetup() { // звук готовим сразу, микрофон просим по ходу: слышать можно и без него
+  if (voice.ctx || !(window.AudioContext || window.webkitAudioContext)) return;
+  const ctx = voice.ctx = new (window.AudioContext || window.webkitAudioContext)();
+  voice.out = ctx.createMediaStreamDestination(); voice.gate = ctx.createGain(); voice.gate.gain.value = 0; voice.gate.connect(voice.out);
+  const buf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate), d = buf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  voice.noise = buf;
+  const hud = voice.hud = document.createElement('div');
+  hud.style.cssText = 'position:fixed;right:14px;bottom:60px;color:#fff;font:14px monospace;background:rgba(12,16,14,.7);border:1px solid rgba(255,255,255,.15);padding:6px 12px;border-radius:10px;pointer-events:none;white-space:pre;text-align:right';
+  document.body.appendChild(hud);
+  navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
+    .then(st => { ctx.createMediaStreamSource(st).connect(voice.gate); voice.mic = true; })
+    .catch(() => notify('Микрофон недоступен: рацию слышно, но говорить нельзя'));
+}
+function radioBeep(f1, f2) { // щелчок рации
+  const c = voice.ctx; if (!c) return;
+  const o = c.createOscillator(), g = c.createGain(); o.frequency.setValueAtTime(f1, c.currentTime); o.frequency.setValueAtTime(f2, c.currentTime + 0.07);
+  g.gain.setValueAtTime(0.0001, c.currentTime); g.gain.exponentialRampToValueAtTime(0.12, c.currentTime + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, c.currentTime + 0.16);
+  o.connect(g); g.connect(c.destination); o.start(); o.stop(c.currentTime + 0.18);
+}
+function hookCall(call) {
+  call.on('stream', rs => {
+    voiceDropPeer(call.peer);
+    const c = voice.ctx, a = document.createElement('audio'); a.srcObject = rs; a.muted = true; a.play().catch(() => {}); // без элемента Chrome не отдаёт поток в WebAudio
+    const src = c.createMediaStreamSource(rs), hp = c.createBiquadFilter(), lp = c.createBiquadFilter(), ws = c.createWaveShaper(), g = c.createGain(), ng = c.createGain();
+    hp.type = 'highpass'; hp.frequency.value = 450; lp.type = 'lowpass'; lp.frequency.value = 2900;
+    const curve = new Float32Array(256); for (let i = 0; i < 256; i++) { const x = i / 128 - 1; curve[i] = Math.tanh(x * 2.2); } ws.curve = curve;   // лёгкое «хрипение»
+    g.gain.value = 0; ng.gain.value = 0;
+    src.connect(hp); hp.connect(lp); lp.connect(ws); ws.connect(g); g.connect(c.destination);
+    const nz = c.createBufferSource(); nz.buffer = voice.noise; nz.loop = true; nz.connect(ng); ng.connect(c.destination); nz.start();
+    voice.calls.set(call.peer, { call, a, g, ng, nz, src, was: false });
+  });
+  call.on('close', () => voiceDropPeer(call.peer));
+  call.on('error', () => voiceDropPeer(call.peer));
+}
+function voiceDropPeer(peerId) {
+  const e = voice.calls.get(peerId); if (!e) return;
+  try { e.nz.stop(); e.src.disconnect(); e.g.disconnect(); e.ng.disconnect(); e.a.srcObject = null; e.call.close(); } catch (err) { /* уже закрыто */ }
+  voice.calls.delete(peerId);
+}
+function voiceDrop(id) { const peer = voice.peerOf.get(id); if (peer) voiceDropPeer(peer); voice.peerOf.delete(id); voice.state.delete(id); }
+function voiceAnswer(call) { voiceSetup(); if (!voice.out) return call.close(); call.answer(voice.out.stream); hookCall(call); }   // входящий звонок: отвечаем своим выходом рации
+function voiceCall(peerId) { voiceSetup(); if (!voice.out || !net.peer || voice.calls.has(peerId)) return; hookCall(net.peer.call(peerId, voice.out.stream)); }
+function voiceTick() {
+  if (!net.active) return;
+  voiceSetup(); const c = voice.ctx; if (!c) return;
+  if (c.state === 'suspended') c.resume().catch(() => {});
+  const want = !!keys.KeyH && !chatOpen && !menuOpen && !freeCam && gameStarted && health > 0;
+  if (want !== voice.talking) {
+    voice.talking = want; voice.gate.gain.value = want && voice.mic ? 1 : 0; radioBeep(want ? 1500 : 1100, want ? 1900 : 800);
+    if (want && !voice.mic) notify('Микрофон недоступен');
+    const m = { t: 'vt', on: want, ch: voice.ch };
+    voice.state.set(net.id, { on: want, ch: voice.ch });
+    if (net.role === 'host') netBroadcast(Object.assign({ id: 'p0' }, m)); else netSendTo(net.hostConn, m);
+  }
+  const me = camera.position, talkers = [];
+  for (const [peerId, e] of voice.calls) {
+    const id = [...voice.peerOf].find(([, v]) => v === peerId)?.[0], p = id && net.players.get(id), st = id && voice.state.get(id);
+    const d = p ? Math.hypot(p.x - me.x, p.z - me.z) : 1e9, ok = !!(st && st.on && st.ch === voice.ch && d < RADIO_RANGE), q = 1 - Math.min(1, d / RADIO_RANGE);
+    e.g.gain.setTargetAtTime(ok ? 0.45 + 0.9 * q : 0, c.currentTime, 0.03);
+    e.ng.gain.setTargetAtTime(ok ? 0.01 + 0.09 * (1 - q) : 0, c.currentTime, 0.03);
+    if (ok !== e.was) { e.was = ok; radioBeep(ok ? 1300 : 900, ok ? 1700 : 600); }
+    if (ok && p) talkers.push(p.name);
+  }
+  const txt = `РАЦИЯ канал ${voice.ch}/${RADIO_CHANNELS}   [H] говорить  [Y] канал` + (voice.talking ? '\nПЕРЕДАЧА...' : '') + (talkers.length ? '\n' + talkers.join(', ') + ' говорит' : '');
+  if (txt !== voice.shown) { voice.shown = txt; voice.hud.textContent = txt; voice.hud.style.color = voice.talking ? '#ff8a7a' : '#fff'; }
+  voice.hud.style.display = gameStarted && !freeCam ? 'block' : 'none';
 }
 
 // Каждый кадр: отправка своего состояния, зомби и времени; аватары
@@ -6016,7 +6176,7 @@ function netTick(dt) {
   } else if (net.role === 'client' && net.hostConn && net.tPlayers >= 0.08) {
     net.tPlayers = 0; netSendTo(net.hostConn, Object.assign({ t: 'ps' }, ownState()));
   }
-  updateAvatars(dt);
+  updateAvatars(dt); voiceTick();
   if (net.tHud >= 1) {
     net.tHud = 0;
     mpHud.style.display = gameStarted ? 'block' : 'none';
@@ -6192,6 +6352,7 @@ addEventListener('keydown', e => {
     return;
   }
   if (gameStarted && !menuOpen && !e.repeat && siteKey(e.code)) return;
+  if (e.code === 'KeyM' && gameStarted && !menuOpen && !freeCam && !e.repeat) { toggleWorldMap(); return; }
   keys[e.code] = true;
   if (e.code === 'KeyR') startReload();
   if (e.code === 'KeyB' && !riding) buildMode = !buildMode;
@@ -6210,7 +6371,9 @@ addEventListener('keydown', e => {
     if (e.code === 'KeyX') craft('medkit');
     if (e.code === 'KeyQ') { if (heldSlot >= 0) { heldSlot = -1; drawT = 0; useT = -1; } else switchWeapon(); }
   }
-  if (e.code === 'KeyE') interact();
+  if (e.code === 'KeyE' && !dogUse()) interact();
+  if (e.code === 'KeyJ' && dog.tamed) { dog.sit = !dog.sit; notify(dog.sit ? 'Пёс сидит' : 'Пёс идёт за тобой'); }
+  if (e.code === 'KeyY' && net.active) { voice.ch = voice.ch % RADIO_CHANNELS + 1; radioBeep(1000, 1400); return; }
   if (e.code === 'KeyF') {
     if (riding) { if (drive === 'car' && curCar) curCar.light = !curCar.light; else if (drive === 'bike' && bike) bike.light = !bike.light; } // фары
     else { flashOn = !flashOn; flash.intensity = flashOn ? 25 : 0; }
@@ -6810,6 +6973,154 @@ function updateJetCamera(dt) {
 }
 function jetHud() { const J = curJet; return `Истребитель: ${Math.round(J.speed * 3.6)} км/ч   Высота: ${Math.round(J.alt)} м   Тяга: ${Math.round(J.thr * 100)}%${J.ab ? ' ФОРСАЖ' : ''}   [ЛКМ] пушка  [F] ракеты  [Shift] форсаж  [Space] тормоз  [C] вид  [E] выйти`; }
 function jetPrompt() { if (!riding && jet && gameStarted && Math.hypot(jet.pos.x - camera.position.x, jet.pos.z - camera.position.z) < 7 && promptEl.style.display === 'none') { promptEl.textContent = '[E] Сесть в истребитель'; promptEl.style.display = 'block'; } }
+// --- Пёс-помощник: найди бродячего пса и покорми дважды (E с едой). Идёт рядом, кусает зомби, чует вещи на земле. J - сидеть/за мной ---
+const dog = { g: null, tamed: false, trust: 0, hp: 80, down: 0, sit: false, bite: 0, sniff: 20, target: null, find: null, phase: 0, speed: 0, wag: 0, growl: 0, init: false, hud: null, x: 0, z: 0, yaw: 0 };
+function makeDogModel() {
+  const g = new THREE.Group(), fur = std(0xa8743c, 0.95), dark = std(0x5a3a1e, 0.95), belly = std(0xd9bf8f, 0.95);
+  const box = (w, h, d, m, x, y, z, p = g) => { const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); o.position.set(x, y, z); o.castShadow = true; p.add(o); return o; };
+  box(0.38, 0.34, 0.85, fur, 0, 0.58, 0); box(0.3, 0.12, 0.6, belly, 0, 0.4, 0.02);
+  const head = dog.head = new THREE.Group(); head.position.set(0, 0.8, 0.5); g.add(head);
+  box(0.28, 0.26, 0.3, fur, 0, 0, 0.05, head); box(0.16, 0.13, 0.22, belly, 0, -0.06, 0.26, head); box(0.07, 0.06, 0.05, std(0x111111), 0, -0.02, 0.38, head);
+  [-0.08, 0.08].forEach(x => { box(0.05, 0.05, 0.03, std(0x111111), x, 0.05, 0.2, head); box(0.08, 0.17, 0.06, dark, x * 1.8, 0.14, 0, head).rotation.z = -x * 3; });
+  dog.collar = box(0.3, 0.07, 0.1, std(0xb02020), 0, 0.74, 0.34); dog.collar.visible = false;
+  dog.tail = new THREE.Group(); dog.tail.position.set(0, 0.7, -0.42); g.add(dog.tail); box(0.07, 0.07, 0.4, fur, 0, 0.1, -0.15, dog.tail).rotation.x = 0.7;
+  dog.legs = [[-0.13, 0.32], [0.13, 0.32], [-0.13, -0.3], [0.13, -0.3]].map(([x, z]) => { const l = new THREE.Group(); l.position.set(x, 0.45, z); g.add(l); box(0.11, 0.45, 0.11, dark, 0, -0.22, 0, l); return l; });
+  return g;
+}
+function dogInit(saved) {
+  dog.init = true; dog.g = makeDogModel(); scene.add(dog.g);
+  dog.hud = document.createElement('div');
+  dog.hud.style.cssText = 'position:fixed;left:14px;bottom:190px;color:#fff;font:14px monospace;background:rgba(12,16,14,.7);padding:4px 10px;border-radius:8px;pointer-events:none;display:none';
+  document.body.appendChild(dog.hud);
+  if (saved) Object.assign(dog, { tamed: !!saved.tamed, trust: saved.trust || 0, hp: saved.hp || 80, sit: !!saved.sit, x: saved.x, z: saved.z });
+  else { const a = Math.random() * 6.28; dog.x = camera.position.x + Math.cos(a) * 28; dog.z = camera.position.z + Math.sin(a) * 28; }
+  dog.collar.visible = dog.tamed; dog.g.position.set(dog.x, terrainY(dog.x, dog.z), dog.z);
+}
+const dogSave = () => dog.init ? { x: +dog.x.toFixed(1), z: +dog.z.toFixed(1), tamed: dog.tamed, trust: dog.trust, hp: Math.round(dog.hp), sit: dog.sit } : null;
+function dogBark(low) {
+  const c = (typeof voice !== 'undefined' && voice.ctx) || dog.ac || (dog.ac = new (window.AudioContext || window.webkitAudioContext)());
+  if (c.state === 'suspended') c.resume().catch(() => {});
+  const o = c.createOscillator(), f = c.createBiquadFilter(), g = c.createGain(), t = c.currentTime, k = low ? 0.6 : 1;
+  o.type = 'sawtooth'; o.frequency.setValueAtTime(420 * k, t); o.frequency.exponentialRampToValueAtTime(190 * k, t + 0.14); f.type = 'lowpass'; f.frequency.value = 1100;
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.18, t + 0.015); g.gain.exponentialRampToValueAtTime(0.0001, t + (low ? 0.5 : 0.2));
+  o.connect(f); f.connect(g); g.connect(c.destination); o.start(t); o.stop(t + 0.55);
+}
+const dogNear = () => dog.init && !dog.down && Math.hypot(dog.x - camera.position.x, dog.z - camera.position.z) < 3.2 && Math.abs(camera.position.y - 1.7 - dog.g.position.y) < 2;
+function dogUse() { // E рядом с псом: накормить (приручить или подлечить)
+  if (!dogNear() || riding || menuOpen || buildMode) return false;
+  if (countOf('food') < 1) { notify(dog.tamed ? 'Нечем кормить пса' : 'Пёс голодный. Нужна еда'); return true; }
+  if (dog.tamed && dog.hp >= 79) { notify('Пёс сыт'); return true; }
+  takeItem('food', 1); dogBark(false);
+  if (!dog.tamed) { dog.trust++; if (dog.trust >= 2) { dog.tamed = true; dog.collar.visible = true; notify('Пёс теперь с тобой! J - сидеть / за мной'); } else notify('Пёс осторожно ест. Дай ещё раз'); }
+  else { dog.hp = Math.min(100, dog.hp + 30); notify('Пёс подкрепился'); }
+  return true;
+}
+function updateDog(dt) {
+  if (!gameStarted) return;
+  if (!dog.init) dogInit(null);
+  const me = camera.position, dx = me.x - dog.x, dz = me.z - dog.z, dp = Math.hypot(dx, dz);
+  let tx = null, tz = null, run = 0;
+  dog.bite -= dt; dog.growl -= dt;
+  if (dog.down > 0) { dog.down -= dt; if (dog.down <= 0) { dog.hp = 40; notify('Пёс пришёл в себя'); } }
+  else if (!dog.tamed) { // бродячий: держится в стороне и смотрит
+    if (dp < 14 && dp > 5) { tx = me.x - dx / dp * 4.5; tz = me.z - dz / dp * 4.5; run = 2.2; }
+    else if (dp < 3) { tx = dog.x - dx / dp * 3; tz = dog.z - dz / dp * 3; run = 2.5; }
+  } else {
+    // цель: ближайший зомби рядом с хозяином
+    let tg = null, best = 15;
+    for (const z of zombies) { if (z.hp <= 0) continue; const d = Math.hypot(z.mesh.position.x - dog.x, z.mesh.position.z - dog.z); if (d < best && Math.hypot(z.mesh.position.x - me.x, z.mesh.position.z - me.z) < 22) { best = d; tg = z; } }
+    dog.hp = Math.min(100, dog.hp + 0.4 * dt);
+    if (tg && !dog.sit) {
+      if (dog.growl <= 0) { dog.growl = 12; dogBark(true); notify('Пёс рычит: зомби рядом'); }
+      tx = tg.mesh.position.x; tz = tg.mesh.position.z; run = 7.2;
+      if (best < 1.5 && dog.bite <= 0) { dog.bite = 0.7; damageZombie(tg, 1.2); dog.hp -= 3; dogBark(false); }
+    } else if (dog.sit) run = 0;
+    else {
+      // чует вещи на земле
+      dog.sniff -= dt;
+      if (!dog.find && dog.sniff <= 0) {
+        dog.sniff = 25; let bi = null, bd = 35;
+        for (const it of items) { const d = Math.hypot(it.x - me.x, it.z - me.z); if (d < bd && d > 8) { bd = d; bi = it; } }
+        if (bi) { dog.find = bi; notify('Пёс что-то учуял'); }
+      }
+      if (dog.find && (!items.includes(dog.find) || dp < 5 || dp > 40)) dog.find = null;
+      if (dog.find) { tx = dog.find.x; tz = dog.find.z; run = 5.5; if (Math.hypot(tx - dog.x, tz - dog.z) < 1.4) { run = 0; if (dog.growl <= 0) { dog.growl = 4; dogBark(false); } } }
+      else if (dp > 5) { tx = me.x; tz = me.z; run = dp > 12 ? 7.5 : 5; }
+    }
+    if (dp > 45 || (inBasement !== dog.inB)) { // отстал или хозяин спустился в подвал: догоняет
+      if (dp > 45 || dog.inB !== undefined) { dog.x = me.x - Math.sin(yaw) * -2; dog.z = me.z + Math.cos(yaw) * 2; }
+    }
+    dog.inB = inBasement;
+    // зомби рядом кусают пса
+    for (const z of zombies) if (z.hp > 0 && Math.hypot(z.mesh.position.x - dog.x, z.mesh.position.z - dog.z) < 1.3) dog.hp -= 4 * dt;
+    if (dog.hp <= 0) { dog.down = 45; dog.hp = 0; notify('Пёса ранили, он лежит'); }
+  }
+  if (tx !== null && run > 0) {
+    const ex = tx - dog.x, ez = tz - dog.z, d = Math.hypot(ex, ez) || 1, st = Math.min(run * dt, d);
+    dog.x += ex / d * st; dog.z += ez / d * st; dog.yaw = Math.atan2(ex, ez); dog.speed = run;
+    _dogP.set(dog.x, 1.7, dog.z); resolveCollisions(_dogP, 0.4); dog.x = _dogP.x; dog.z = _dogP.z;
+  } else { dog.speed = 0; if (dp > 1 && dog.down <= 0 && !dog.sit) dog.yaw = Math.atan2(dx, dz); }
+  // модель
+  const g = dog.g; g.position.set(dog.x, terrainY(dog.x, dog.z), dog.z);
+  g.rotation.y += (((dog.yaw - g.rotation.y + Math.PI * 3) % (Math.PI * 2)) - Math.PI) * Math.min(1, 10 * dt);
+  dog.phase += dt * (3 + dog.speed * 1.6); dog.wag += dt * (dog.tamed ? 14 : 4);
+  const mv = dog.speed > 0 ? 1 : 0;
+  dog.legs.forEach((l, i) => { l.rotation.x = Math.sin(dog.phase + (i % 3 === 0 ? 0 : Math.PI)) * 0.8 * mv; });
+  dog.tail.rotation.y = Math.sin(dog.wag) * (dog.tamed ? 0.7 : 0.2); dog.tail.rotation.x = dog.down > 0 ? 0 : -0.3;
+  dog.head.rotation.x = dog.sit || dog.down > 0 ? 0.3 : Math.sin(dog.phase * 0.5) * 0.05 * mv;
+  g.rotation.z = dog.down > 0 ? Math.PI / 2 : 0; g.position.y += dog.down > 0 ? 0.25 : 0;
+  g.scale.y = dog.sit && dog.down <= 0 ? 0.82 : 1;
+  dog.hud.style.display = dog.tamed && !freeCam ? 'block' : 'none';
+  dog.hud.textContent = `Пёс ${dog.down > 0 ? 'ранен' : Math.round(dog.hp) + '%'}${dog.sit ? ' (сидит)' : ''}`;
+  if (dogNear() && !freeCam) {
+    promptEl.textContent = !dog.tamed ? `[E] Дать еду псу (${dog.trust}/2)` : dog.hp < 79 ? '[E] Подкормить пса' : 'Пёс рядом';
+    promptEl.style.display = 'block';
+  }
+}
+const _dogP = new THREE.Vector3();
+
+// --- Карта мира (клавиша M): рельеф, море, дороги, места и ты на ней ---
+const wmap = { el: null, cv: null, base: null, open: false };
+const MAP_PX = 560;
+function drawWorldMapBase() {
+  const N = 220, c = document.createElement('canvas'); c.width = c.height = MAP_PX; const x = c.getContext('2d'), img = x.createImageData(N, N);
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    const wx = (i / N - 0.5) * WORLD_HALF * 2, wz = (j / N - 0.5) * WORLD_HALF * 2, h = terrainY(wx, wz), k = (j * N + i) * 4; let r, g, b;
+    if (h < WATER_Y) { const d = Math.min(1, (WATER_Y - h) / 3.2); r = 50 - 25 * d; g = 110 - 40 * d; b = 170 - 30 * d; }
+    else if (Math.max(Math.abs(wx), Math.abs(wz)) <= FLAT_HALF) { r = 150; g = 150; b = 142; }
+    else if (h < 0.5 && nearSea(wx, wz)) { r = 205; g = 192; b = 140; }
+    else { const t = Math.min(1, h / 45); r = 90 + t * 90; g = 140 - t * 20; b = 70 + t * 80; }
+    img.data[k] = r; img.data[k + 1] = g; img.data[k + 2] = b; img.data[k + 3] = 255;
+  }
+  const t = document.createElement('canvas'); t.width = t.height = N; t.getContext('2d').putImageData(img, 0, 0);
+  x.imageSmoothingEnabled = true; x.drawImage(t, 0, 0, MAP_PX, MAP_PX);
+  const P = v => (v / (WORLD_HALF * 2) + 0.5) * MAP_PX;
+  x.strokeStyle = '#2a2a2a'; x.lineWidth = 3; for (const r of ROADS) { x.beginPath(); r.forEach(([a, b], i) => i ? x.lineTo(P(a), P(b)) : x.moveTo(P(a), P(b))); x.stroke(); }
+  x.strokeStyle = '#2a2a2a'; x.beginPath(); x.moveTo(P(-FLAT_HALF), P(0)); x.lineTo(P(FLAT_HALF), P(0)); x.moveTo(P(0), P(-FLAT_HALF)); x.lineTo(P(0), P(FLAT_HALF)); x.stroke();
+  x.font = 'bold 13px sans-serif'; x.textAlign = 'center';
+  const label = (t, a, b) => { x.fillStyle = '#d33'; x.beginPath(); x.arc(P(a), P(b), 4, 0, 7); x.fill(); x.lineWidth = 3; x.strokeStyle = 'rgba(0,0,0,.75)'; x.strokeText(t, P(a), P(b) - 8); x.fillStyle = '#fff'; x.fillText(t, P(a), P(b) - 8); };
+  label('Центральный город', 0, 0);
+  for (const p of Object.values(PLACES)) label(p.name, p.x, p.z);
+  wmap.base = c;
+}
+function toggleWorldMap() {
+  if (!wmap.el) {
+    wmap.el = document.createElement('div'); wmap.el.style.cssText = 'position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);background:rgba(12,16,14,.9);padding:12px;border-radius:12px;display:none;color:#fff;font:13px monospace;text-align:center;z-index:5';
+    wmap.cv = document.createElement('canvas'); wmap.cv.width = wmap.cv.height = MAP_PX; wmap.cv.style.cssText = 'display:block;max-width:86vh;max-height:86vh;width:' + MAP_PX + 'px';
+    wmap.el.appendChild(wmap.cv); wmap.el.appendChild(document.createTextNode('Север сверху. M - закрыть'));
+    document.body.appendChild(wmap.el);
+  }
+  wmap.open = !wmap.open; wmap.el.style.display = wmap.open ? 'block' : 'none';
+  if (wmap.open && !wmap.base) drawWorldMapBase();
+}
+function updateWorldMap() {
+  if (!wmap.open) return;
+  if (menuOpen || freeCam) { toggleWorldMap(); return; }
+  const x = wmap.cv.getContext('2d'); x.drawImage(wmap.base, 0, 0);
+  const px = (camera.position.x / (WORLD_HALF * 2) + 0.5) * MAP_PX, pz = (camera.position.z / (WORLD_HALF * 2) + 0.5) * MAP_PX;
+  x.save(); x.translate(px, pz); x.rotate(-yaw + Math.PI); x.fillStyle = '#ffe14a'; x.strokeStyle = '#000'; x.lineWidth = 2; x.beginPath(); x.moveTo(0, -9); x.lineTo(6, 7); x.lineTo(0, 3); x.lineTo(-6, 7); x.closePath(); x.fill(); x.stroke(); x.restore();
+}
+
 // --- Шум: на выстрелы и взрывы зомби идут издалека. Считает одиночная игра или хозяин комнаты ---
 const NOISE = { pistol: 55, ak: 75, shotgun: 90, rifle: 100, rpg: 130 };
 let heardShots = 0;
@@ -6893,7 +7204,7 @@ function loop() {
         else { fallV = Math.min(fallV + 22 * dt, 25); camera.position.y = Math.max(ty, camera.position.y - fallV * dt); if (camera.position.y <= ty + 0.0001) fallV = 0; }
       }
       if (!adm('noclip') && !(flying && camera.position.y > 8)) resolveCollisions(camera.position, 0.4);
-      camera.position.x = clamp(camera.position.x, -WORLD_WALK, WORLD_WALK); camera.position.z = clamp(camera.position.z, -WORLD_WALK, WORLD_WALK); // край мира: горы
+      if (!inBasement) { camera.position.x = clamp(camera.position.x, -WORLD_WALK, WORLD_WALK); camera.position.z = clamp(camera.position.z, -WORLD_WALK, WORLD_WALK); } // край мира: горы (второй подвал стоит дальше края)
     }
 
     // Голод и жажда
@@ -6903,7 +7214,7 @@ function loop() {
     else if (hunger > 70 && thirst > 70) health = Math.min(100, health + 0.5 * dt); // медленное лечение
   }
   if (bike && rb() && health > 0) updateBike(dt);
-  if (curCar && riding && drive === 'car' && health > 0) updateCar(dt);
+  if (curCar && riding && drive === 'car' && health > 0) { if (curCar.boat) updateBoat(dt); else updateCar(dt); }
   camera.rotation.set(pitch + kick, yaw, 0);
   if (bike) updateBikeVisuals(dt);
   updateCarVisuals(dt);
@@ -7194,7 +7505,7 @@ function loop() {
   updateCorpses(dt);
   updateWater(dt); updateWild(dt); updateCity(dt);
   if (net.role !== 'client') updateNoise();
-  updatePower(dt); updateSites(dt);
+  updatePower(dt); updateSites(dt); updateDog(dt); if (mapSite) mapSite.update(dt); updateWorldMap();
   for (let i = zombies.length - 1; i >= 0; i--) {
     const z = zombies[i];
     if (net.role === 'client') { clientZombie(z, dt); continue; } // у клиента зомби двигает хозяин комнаты
@@ -7255,7 +7566,7 @@ function loop() {
   const slotsRow = `<div style="display:flex;gap:6px;justify-content:center">${[0, 1, 2, 3, 4].map(i => slotHtml(i, i === heldSlot, false)).join('')}</div>`;
   const info = buildMode
     ? '<div class="dzh"><span class="dzh-c"><b>X</b>' + PAGE_NAMES[nextPage(selPiece)] + '</span>' + pageOf(selPiece).map((k, i) => `<span class="dzh-c${selPiece === k ? ' on' : ''}"><b>${i + 1}</b><img src="${ICONS[k]}">${pieces[k].name}<i style="font-style:normal;color:${adm('freeBuild') || countOf('wood') >= pieces[k].cost ? '#9fd36a' : '#e07a6a'}">${pieces[k].cost}</i></span>`).join('') + `</div>Дерево: ${countOf('wood')}<br>[Q] поворот   [клик] поставить   [V] убрать   [B] выйти`
-    : `[F] Фонарик ${flashOn ? 'вкл' : 'выкл'}   [R] Перезарядка${hasShotgun || hasAxe || hasAK || hasRifle || hasMachete ? '   [Q] Оружие' : ''}   [1-5] В руку   [E] Взять   [B] Строить   [T] Вид   [G] Камера   [Tab] Меню   ${hh}:${mm}<br>Дерево: ${countOf('wood')}   Лом: ${countOf('scrap')}`;
+    : `[F] Фонарик ${flashOn ? 'вкл' : 'выкл'}   [R] Перезарядка${hasShotgun || hasAxe || hasAK || hasRifle || hasMachete ? '   [Q] Оружие' : ''}   [1-5] В руку   [E] Взять   [B] Строить   [M] Карта   [T] Вид   [G] Камера   [Tab] Меню   ${hh}:${mm}<br>Дерево: ${countOf('wood')}   Лом: ${countOf('scrap')}`;
   const hotHtml = slotsRow + `<div style="margin-top:6px;font-size:16px">${info}</div>`;
   if (hotHtml !== lastHot) { hotbar.innerHTML = hotHtml; lastHot = hotHtml; }
 
@@ -7294,23 +7605,24 @@ function makeWaterNormal() { // бесшовная карта нормалей: 
   return t;
 }
 function buildLakes() {
-  if (!LAKES.length) return;
   const tex = makeWaterNormal();
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, transparent: true, roughness: 0.07, metalness: 0.12, normalMap: tex, normalScale: new THREE.Vector2(0.5, 0.5), depthWrite: false });
   mat.userData.shared = true;
   const group = new THREE.Group();
-  LAKES.forEach(l => { // вода: сетка 2,5 м; цвет и прозрачность из глубины, у берега светлая пена
-    const half = l.reach / LAKE_BEACH, step = 2.5, n = Math.ceil(2 * half / step) + 1, pos = [], col = [], uv = [], idx = [], dep = [];
-    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-      const x = l.x - half + i * step, z = l.z - half + j * step, depth = WATER_Y - terrainY(x, z);
+  const patches = LAKES.map(l => { const half = l.reach / LAKE_BEACH; return { x0: l.x - half, z0: l.z - half, nx: Math.ceil(2 * half / 2.5) + 1, nz: Math.ceil(2 * half / 2.5) + 1, step: 2.5 }; });
+  SEA_RECTS.forEach(r => patches.push({ x0: r.x0, z0: r.z0, nx: Math.ceil((r.x1 - r.x0) / 4) + 1, nz: Math.ceil((r.z1 - r.z0) / 4) + 1, step: 4 }));   // моря: сетка 4 м
+  patches.forEach(l => { // вода: цвет и прозрачность из глубины, у берега светлая пена
+    const step = l.step, nx = l.nx, nz = l.nz, pos = [], col = [], uv = [], idx = [], dep = [];
+    for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+      const x = l.x0 + i * step, z = l.z0 + j * step, depth = WATER_Y - terrainY(x, z);
       dep.push(depth); pos.push(x, WATER_Y, z); uv.push(x / 9, z / 9);
       const k = Math.min(1, Math.max(0, depth / 3.2)), foam = depth > 0 && depth < 0.2 ? (1 - depth / 0.2) * 0.55 : 0;
       let r = 0.20 + (0.03 - 0.20) * k, g = 0.46 + (0.16 - 0.46) * k, b = 0.44 + (0.22 - 0.44) * k;
       r += (0.9 - r) * foam; g += (0.95 - g) * foam; b += (0.92 - b) * foam;
       col.push(r, g, b, depth <= 0 ? 0 : Math.max(Math.min(1, Math.pow(Math.min(1, depth / 0.9), 0.6)) * 0.9, foam * 0.7));
     }
-    for (let j = 0; j < n - 1; j++) for (let i = 0; i < n - 1; i++) {
-      const a = j * n + i, b = a + 1, c = a + n, d = c + 1;
+    for (let j = 0; j < nz - 1; j++) for (let i = 0; i < nx - 1; i++) {
+      const a = j * nx + i, b = a + 1, c = a + nx, d = c + 1;
       if (Math.max(dep[a], dep[b], dep[c], dep[d]) <= 0) continue; // клетка целиком на суше
       idx.push(a, c, b, b, c, d);
     }
@@ -7462,6 +7774,7 @@ function buildWilderness() {
   };
   const CELL = 140, cells = new Map();
   const cellOf = (x, z) => {
+    if (inBasementArea(x, z)) return { trees: [[], [], [], [], []], bushes: [[], []], rocks: [[], [], [], []], logs: [], stumps: [] }; // в подвалах деревья и камни не растут
     const kx = Math.floor((x + WORLD_HALF) / CELL), kz = Math.floor((z + WORLD_HALF) / CELL), k = kx * 64 + kz;
     let c = cells.get(k);
     if (!c) { c = { cx: (kx + 0.5) * CELL - WORLD_HALF, cz: (kz + 0.5) * CELL - WORLD_HALF, trees: [[], [], [], [], []], bushes: [[], []], rocks: [[], [], [], []], logs: [], stumps: [] }; cells.set(k, c); }
@@ -7475,6 +7788,7 @@ function buildWilderness() {
   };
   const inWild = (x, z) => Math.max(Math.abs(x), Math.abs(z)) >= FLAT_HALF + 10 && Math.min(Math.abs(x), Math.abs(z)) >= 7; // у дорог просека
 
+  basementFloor = false; // природа расставляется по настоящему рельефу, как раньше
   let nTrees = 0;
   for (let i = 0; i < 9000 && nTrees < 3500; i++) {
     const x = (wr() * 2 - 1) * (WORLD_WALK - 20), z = (wr() * 2 - 1) * (WORLD_WALK - 20);
@@ -7509,6 +7823,7 @@ function buildWilderness() {
     cellOf(x, z).rocks[type].push({ x, z, h, s: 0.5 + wr() * wr() * 2.6, ry: wr() * 6.283, g: wr(), type });
   }
 
+  basementFloor = true;
   const geos = makeNatureGeos(), mat = geos.mat;
   const trunkBlock = new THREE.BoxGeometry(0.6, 3, 0.6), hiddenMat = new THREE.MeshBasicMaterial({ visible: false });
   const dummy = new THREE.Object3D(), col = new THREE.Color();
@@ -7566,6 +7881,7 @@ buildWilderness();
   const city = buildCity({ flatHalf: FLAT_HALF, indexCity, bKit, colliders, blockers, floors, scene, h01, mulCol, trees, piles, cases, items, ammoBoxes, clearTrees, spawnItem, spawnAmmoBox, spawnZombie, carK, textPlane });
   if (city.spawn) Object.assign(spawnPoint, city.spawn);
   cityCells = city.cells || [];
+  mapSite = buildMap({ spawnBoat, THREE, scene, colliders, blockers, terrainY, clearTrees, spawnItem, spawnZombie, textPlane, buildOutpost, h01, WATER_Y, hour: () => gameHour });
   zombies.forEach(z => resolveCollisions(z.mesh.position, 0.6 * z.cfg.sx)); // зомби, оказавшиеся внутри новых стен, выталкиваются
 }
 initDone = true;                 // дальше всё, что появляется, считается «новым» и сохраняется отдельно
